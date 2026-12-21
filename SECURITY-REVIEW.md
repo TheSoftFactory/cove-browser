@@ -37,6 +37,8 @@ Priority reflects the impact on browser users and the conditions needed for expo
 
 **Distribution and dependencies.** The updater verifies a signed manifest, version, platform, file size, age and digest before staging and rechecks before replacement. The key protects subsequent updates after a trusted install. The publisher account, build computer and signing key are still trusted. An interruption between renames may need manual recovery. See [update and recovery instructions](UPDATES.md). The Mac app is ad hoc signed with hardened runtime. It lacks Developer ID and [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The build workflows use read-only repository permissions, pinned action commits and checkout without persisted credentials. Keep private signing material outside the repository and ordinary build jobs. See [GitHub’s secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
+**Repository safeguards.** GitHub private vulnerability reporting, secret scanning and push protection are enabled. An active ruleset blocks force pushes and deletion on the main branch. It allows ordinary pushes. Protect maintainer accounts and review every release commit. [Report a vulnerability privately](https://github.com/TheSoftFactory/cove-browser/security/advisories/new).
+
 ## Verification record
 
 | Check | Result |
@@ -53,7 +55,7 @@ For commands and limitations, see [sign-in coverage](SECURITY.md#sign-in-coverag
 
 ## Before recommending everyday use
 
-1. Establish verified first-install distribution, a tested key recovery process and a private reporting channel. Repeat upgrade, rollback and interruption tests on native systems.
+1. Establish verified first-install distribution, a tested key recovery process and a response plan for private reports. Repeat upgrade, rollback and interruption tests on native systems.
 2. Verify Windows and Linux store isolation, private windows, permission prompts and downloads. Check real identity providers with authorized disposable accounts and working MFA devices.
 3. Require the appropriate [Apple browser credential entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential) before claiming general Mac passkey or security key support. No physical key was tested.
 4. Commission independent review of native boundaries and the release process. Retest major engine updates and maintain advisory monitoring.

@@ -52,4 +52,4 @@ To test an approved build or a compatible platform, see the [local WebAuthn chec
 
 ## Reporting a problem
 
-Use a private security advisory on the hosting repository when enabled or contact the distributor privately. Give the build, platform and minimum reproduction steps with dummy data. Never attach real profiles, cookies, pairing keys or private URLs. Until a maintainer designates a reporting channel, avoid posting sensitive details in public issues.
+[Report a vulnerability privately on GitHub](https://github.com/TheSoftFactory/cove-browser/security/advisories/new). Give the build, platform and minimum reproduction steps with dummy data. Never attach real profiles, cookies, pairing keys or private URLs. Keep sensitive details out of public issues.

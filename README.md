@@ -1,6 +1,6 @@
 # Cove 0.4.1
 
-**[Download the published 0.4.0 preview for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.0)
+**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.1/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.1)
 
 This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
