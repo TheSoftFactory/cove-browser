@@ -10,6 +10,10 @@ if [ -n "${COVE_PASSKEY_PROFILE:-}" ] && [ -z "${COVE_SIGN_IDENTITY:-}" ]; then
 fi
 cargo build --release --locked
 target="${CARGO_TARGET_DIR:-target}"
+if [ "$(/usr/bin/lipo -archs "$target/release/cove")" != arm64 ]; then
+    echo "Cove for Mac requires an Apple silicon executable." >&2
+    exit 1
+fi
 stage="$(mktemp -d "$target/.package.XXXXXXXX")"
 app="$stage/Cove.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

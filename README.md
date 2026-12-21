@@ -30,7 +30,7 @@ Passwords, cookies, extensions, browsing history, Boosts and Easels are outside 
 | Windows x64 | Extract the whole ZIP. Keep `WebView2Loader.dll` next to `Cove.exe`. Run the executable with the [Microsoft WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) installed. The executable is unsigned. |
 | Linux x86-64 | Use a recent glibc distribution with GTK 3, WebKitGTK 4.1 and a graphical desktop. Extract the archive and run `./cove` inside the folder. On Debian 13 install `libwebkit2gtk-4.1-0`, `libgtk-3-0t64`, `libdbus-1-3`, `libwayland-client0` and a desktop file chooser portal. |
 
-The Mac version was built and tested on Apple silicon. The x64 Windows GNU and Linux releases were cross-compiled on that Mac. Their executable formats and linked dependencies were inspected. Native Windows and Linux runs are still outstanding.
+Mac builds, tests and releases target Apple silicon only. The local x64 Windows GNU and Linux packages were cross-compiled on a Mac. The hosted Windows and Linux jobs run native unit tests and package the app. Interactive sign-in and device tests are still outstanding on both systems.
 
 ## Using the sidebar
 

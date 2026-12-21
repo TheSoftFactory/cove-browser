@@ -19,10 +19,5 @@ xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 codesign --verify --deep --strict "$app"
 spctl --assess --type execute "$app"
-case "$(file -b "$app/Contents/MacOS/cove")" in
-    *arm64*) arch=arm64 ;;
-    *x86_64*) arch=intel ;;
-    *) echo 'Unsupported architecture' >&2; exit 1 ;;
-esac
-ditto -c -k --keepParent "$app" "$stage/Cove-Mac-$arch.zip"
-echo "Sign the stapled archive for updates: $stage/Cove-Mac-$arch.zip"
+ditto -c -k --keepParent "$app" "$stage/Cove-Mac-arm64.zip"
+echo "Sign the stapled archive for updates: $stage/Cove-Mac-arm64.zip"

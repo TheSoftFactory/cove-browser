@@ -6,11 +6,11 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
-        "aarch64" => "arm64",
-        "x86_64" => "x86_64",
-        _ => panic!("Unsupported Mac target"),
-    };
+    assert_eq!(
+        env::var("CARGO_CFG_TARGET_ARCH").as_deref(),
+        Ok("aarch64"),
+        "Mac builds require an Apple silicon target"
+    );
     let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("PasskeyAccess.o");
     let status = Command::new("/usr/bin/xcrun")
         .args([
@@ -18,7 +18,7 @@ fn main() {
             "macosx",
             "clang",
             "-arch",
-            arch,
+            "arm64",
             "-mmacosx-version-min=14.0",
             "-fobjc-arc",
             "-fblocks",

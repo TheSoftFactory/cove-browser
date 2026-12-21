@@ -21,15 +21,14 @@ const META: usize = 8192;
 const INTERVAL: u64 = 86400;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const TARGET: (&str, &str) = ("mac-arm64", "Cove-Mac-arm64.zip");
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const TARGET: (&str, &str) = ("mac-intel", "Cove-Mac-intel.zip");
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const TARGET: (&str, &str) = ("windows-x64", "Cove-Windows-x64.exe");
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const TARGET: (&str, &str) = ("linux-x64", "Cove-Linux-x64");
 #[cfg(not(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    target_arch = "x86_64"
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64")
 )))]
 const TARGET: (&str, &str) = ("unsupported", "");
 
