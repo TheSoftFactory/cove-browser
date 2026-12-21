@@ -1,0 +1,13 @@
+/target/
+.DS_Store
+*.log
+/session.json
+/previous.json
+/history.json
+/addons.json
+/sites/
+/controls/
+/incoming/
+/busy
+/device
+*.bin
