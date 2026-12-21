@@ -1,10 +1,10 @@
-# Cove 0.2
+# Cove 0.2.1
 
-**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.2.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.2.0)
+**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.2.1/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.2.1)
 
-This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The app is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
+This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
-Cove is an independent, MIT-licensed desktop browser inspired by Arc. No account, sign-in service or telemetry is required. This is an early release for testing and contributions. Keep a second browser for sensitive work.
+Cove is an independent, MIT-licensed desktop browser inspired by Arc. No account, sign-in service or telemetry is required. This is an early release for testing and contributions. Keep an established, updated browser for sensitive work. Use test accounts to evaluate sign-in flows. See the [security review and limits](SECURITY.md).
 
 Rust owns the windows, tabs, rules, native webviews and local data. Each page uses WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux. The controls are bundled HTML, CSS and JavaScript in a separate local webview. The app has no Electron, Node runtime or local server.
 
@@ -77,7 +77,7 @@ The command bar, web popups and incoming web links use the rules. Editing the cu
 ./cove --from=Mail https://example.org/
 ```
 
-Cove accepts HTTP and HTTPS. An already open instance checks its local inbox roughly once a second. Incoming links wait while a dialog is open. To use the OS link handler, place the app in its permanent location first.
+Cove upgrades public HTTP addresses to HTTPS. Plain HTTP is limited to loopback for local development. Sites without HTTPS may no longer load. Page-initiated popups have a two-second cooldown. A routing rule that would move a website popup into a different login profile asks for confirmation. Recognized sign-in callbacks stay in the originating profile. An already open instance checks its local inbox roughly once a second. Incoming links wait while a dialog is open. To use the OS link handler, place the app in its permanent location first.
 
 - On macOS, open the bundle and choose Cove under **System Settings → Desktop & Dock → Default web browser** if desired.
 - On Linux, run `sh register-linux.sh` in the extracted folder, then choose Cove in your desktop settings. To unregister, change the default and remove the per-user `org.covebrowser.desktop` entry from the applications directory.
@@ -113,7 +113,7 @@ Windows also offers experimental WebView2 extension loading from a parent folder
 
 Cove checks about every 15 seconds while connected. Each device publishes an encrypted snapshot of favorites, pinned addresses, open tab URLs, folder and Space labels, and saved Easels. It keeps its own file. The pairing key stays in memory for the current run. Reenter it on the next launch. Disconnect stops updates and leaves the encrypted copies intact.
 
-Merging adds links to matching Space and folder names, skips repeated URLs within a folder and makes separate copies of changed Easels. It never mirrors deletions or changes existing profile assignments. Imported links remain dormant until opened. The limit is 16 MiB per snapshot and 20,000 links. Pair only trusted devices. URL queries and private notes are included. Scripts, Boosts, site logins, history and archived tabs are excluded.
+Merging adds links to matching Space and folder names, skips repeated URLs within a folder and makes separate copies of changed Easels. It never mirrors deletions or changes existing profile assignments. Imported links remain dormant until opened. The limit is 16 MiB per snapshot and 20,000 links. Pair only trusted devices. Ordinary URL queries and private notes are included. Cove filters familiar sign-in parameters, but cannot recognize every sensitive link. Scripts, Boosts, site logins, history and archived tabs are excluded.
 
 ### Browsing activity
 
@@ -121,6 +121,10 @@ History starts disabled. Turn it on to keep the latest 1,500 distinct profile an
 
 Choose **Private window** or press ⇧⌘P / Ctrl+Shift+P and enter an address. The temporary window requests the engine's incognito mode, skips extensions and Boosts, and stays outside the session, history, download list and device sync. A popup opens another temporary window. Downloaded files remain on disk. Private browsing gives no anonymity from sites, networks or system logs. Use a current WebView2 runtime on Windows.
 
+
+## Updating from 0.2.0
+
+Quit the previous version before opening 0.2.1. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
 
 ## Local data and limits
 

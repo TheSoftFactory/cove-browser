@@ -5,7 +5,7 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-const send = (op, p = {}) => window.ipc.postMessage(JSON.stringify({ op, ...p }));
+const send = (op, p = {}) => window.ipc.postMessage('@CONTROL@' + JSON.stringify({ op, ...p }));
 const paths = {
   tools: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6',
   traffic: 'M5 19V9l4-4m-4 4L1 5M5 16c9 0 12-3 12-11m-4 4 4-4 4 4',
@@ -71,7 +71,7 @@ const favicons = {
 };
 const host = (u) => {
   try {
-    return new URL(u).host.replace(/^www\./, '');
+    return new URL(u).host;
   } catch {
     return '';
   }
@@ -292,14 +292,13 @@ function update(next) {
       ? btn('stop', 'x', 'Stop')
       : btn('reload', 'reload', 'Reload', '', 'ico', !tab));
   $('nav').innerHTML = side + '<div class="fill"></div>' + controls;
-  const url = tab?.url || '',
-    secure = url.startsWith('https:');
+  const url = tab?.url || '';
   const domain = (u) => (u.startsWith('http:') ? 'HTTP · ' + host(u) : host(u));
   $('address').innerHTML =
     '<button data-a="address" class="fill" title="' +
     esc(url || 'Search or enter URL') +
     '">' +
-    icon(tab ? (secure ? 'lock' : 'globe') : 'search') +
+    icon(tab ? 'globe' : 'search') +
     '<span class="clip">' +
     esc(tab ? domain(url) : 'Search or enter URL') +
     '</span></button>' +
@@ -317,7 +316,7 @@ function update(next) {
     '" title="' +
     esc(t.url) +
     '">' +
-    icon(t.url.startsWith('https:') ? 'lock' : 'globe') +
+    icon('globe') +
     '<span class="clip">' +
     esc(domain(t.url)) +
     '</span></button>';

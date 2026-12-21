@@ -1,8 +1,8 @@
 <!doctype html><meta charset="utf-8" /><meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+  content="default-src 'none'; script-src 'nonce-@NONCE@'; style-src 'nonce-@NONCE@'; base-uri 'none'; form-action 'none'; frame-src 'none'"
 />
-<style>
+<style nonce="@NONCE@">
   body {
     font: 13px system-ui;
     display: flex;
@@ -59,7 +59,8 @@
 ><button id="forward" title="Go forward">→</button><button id="reload" title="Reload">↻</button
 ><input placeholder="Loading…" aria-label="Page URL" /><button id="open">Open tab</button
 ><button id="split">Split</button><button id="close" title="Close">✕</button>
-<script>
+<script nonce="@NONCE@">
+  const notifyHost = command => window.ipc.postMessage('@CONTROL@' + command);
   const field = document.querySelector('input');
   window.address = (url) => {
     field.value = url;
@@ -74,13 +75,13 @@
   field.onkeydown = (e) => {
     if (e.ctrlKey && e.key === 'w') {
       e.preventDefault();
-      window.ipc.postMessage('close');
+      notifyHost('close');
     }
     if (e.ctrlKey && e.key === 'l') {
       e.preventDefault();
       field.select();
     }
-    if (e.key === 'Enter') window.ipc.postMessage('go:' + field.value);
+    if (e.key === 'Enter') notifyHost('go:' + field.value);
     if (e.key === 'Escape') field.blur();
   };
   field.onblur = () => {
@@ -89,7 +90,7 @@
   };
   field.onclick = () => field.select();
   document.onclick = (e) => {
-    if (e.target.id) window.ipc.postMessage(e.target.id === 'open' ? 'tab' : e.target.id);
+    if (e.target.id) notifyHost(e.target.id === 'open' ? 'tab' : e.target.id);
   };
-  window.ipc.postMessage('ready');
+  notifyHost('ready');
 </script>

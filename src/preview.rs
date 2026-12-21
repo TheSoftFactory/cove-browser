@@ -28,7 +28,12 @@ impl Incoming {
     }
     pub fn post(&self, dir: &Path) -> std::io::Result<()> {
         let path = dir.join("incoming");
-        fs::create_dir_all(&path)?;
+        if security::transient(&self.url) {
+            return Err(std::io::Error::other(
+                "Open this sign-in link in the running browser to avoid writing it to disk.",
+            ));
+        }
+        profile::private_dir(&path)?;
         profile::atomic(
             &path.join(format!("{}.json", hex::encode(random::<16>()))),
             &serde_json::to_vec(self)?,
@@ -36,7 +41,11 @@ impl Incoming {
     }
     pub fn drain(dir: &Path) -> Vec<Self> {
         let mut items = vec![];
-        if let Ok(list) = fs::read_dir(dir.join("incoming")) {
+        let pending = dir.join("incoming");
+        if !pending.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return items;
+        }
+        if let Ok(list) = fs::read_dir(&pending) {
             for item in list.flatten().take(128) {
                 let path = item.path();
                 if !item.file_type().is_ok_and(|t| t.is_file())
@@ -49,7 +58,7 @@ impl Incoming {
                     continue;
                 }
                 if item.metadata().is_ok_and(|m| m.len() < 40000) {
-                    if let Ok(bytes) = fs::read(&path) {
+                    if let Ok(bytes) = profile::read_limited(&path, 40000) {
                         if let Ok(msg) = serde_json::from_slice::<Self>(&bytes) {
                             if let Some(url) = web(&msg.url) {
                                 items.push(Self {
@@ -223,7 +232,8 @@ impl Browser {
             )
             .with_incognito(private),
         )?;
-        let html = include_str!("../ui/preview.html")
+        let (html, verify) = security::Controls::new(include_str!("../ui/preview.html")).handler();
+        let html = html
             .replace("@PRIVATE@", if private { "true" } else { "false" })
             .replace(
                 "@MODE@",
@@ -240,15 +250,19 @@ impl Browser {
                 &html_escape::encode_safe(if private { "Temporary" } else { &identity.name }),
             );
         let proxy = self.proxy.clone();
+
         let bar = host.child(
             WebViewBuilder::new_with_web_context(&mut self.ctx)
                 .with_bounds(rect(0, 0, 1, 1))
                 .with_html(html)
+                .with_devtools(false)
+                .with_permission_handler(|_| wry::PermissionResponse::Deny)
+                .with_download_started_handler(|_, _| false)
                 .with_navigation_handler(|u| u == "about:blank" || u.is_empty())
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
                 .with_ipc_handler(move |r| {
-                    if r.body().len() < 32784 {
-                        let _ = proxy.send_event(Message::Bar(id, r.body().clone()));
+                    if let Some(command) = verify(r.body(), 32784) {
+                        let _ = proxy.send_event(Message::Bar(id, command.to_owned()));
                     }
                 }),
         )?;

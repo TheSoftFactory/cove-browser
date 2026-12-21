@@ -50,6 +50,9 @@ impl Rule {
     pub fn prepare(mut self, s: &Session) -> Result<Self, &'static str> {
         self.source = label(&self.source);
         self.pattern = self.pattern.trim().to_string();
+        if crate::security::transient(&self.pattern) {
+            return Err("Use a rule without sign-in parameters");
+        }
         if self.pattern.len() > 2048 || self.pattern.chars().any(char::is_control) {
             return Err("Invalid link pattern");
         }

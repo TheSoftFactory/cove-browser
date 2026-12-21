@@ -4,6 +4,7 @@ mod addons;
 mod import;
 mod preview;
 mod relay;
+mod security;
 mod tools;
 mod workspace;
 use preview::{Incoming, Preview};
@@ -96,6 +97,7 @@ impl Host {
     }
 }
 struct Page {
+    source: Id,
     profile: Id,
     view: WebView,
     loading: Option<Instant>,
@@ -121,6 +123,8 @@ struct Browser {
     overlay: bool,
     ready: bool,
     last_expire: Instant,
+    titles_dirty: bool,
+    last_popup: Option<Instant>,
 }
 
 fn main() {
@@ -151,11 +155,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let dir = std::env::var_os("COVE_PROFILE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::data_local_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join("CoveBrowser2")
-        });
+        .or_else(|| dirs::data_local_dir().map(|p| p.join("CoveBrowser2")))
+        .ok_or("Cannot locate a private data directory")?;
     let incoming = Incoming::args();
     let (mut profile, mut session) = match Profile::open(dir.clone()) {
         Ok(r) => r,
@@ -210,17 +211,21 @@ fn run() -> Result<(), Box<dyn Error>> {
                 include_str!("../ui/tools.js")
             ),
         );
+    let (html, verify) = security::Controls::new(&html).handler();
     let mut ctx = WebContext::new(Some(profile.dir.join("controls")));
     // Only this bundled document owns the control channel. It cannot follow links or open windows.
     let shell = host.child(
         WebViewBuilder::new_with_web_context(&mut ctx)
             .with_bounds(rect(0, 0, w, h))
             .with_html(html)
+            .with_devtools(false)
+            .with_permission_handler(|_| wry::PermissionResponse::Deny)
+            .with_download_started_handler(|_, _| false)
             .with_navigation_handler(|url| url == "about:blank" || url.is_empty())
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |r| {
-                if r.body().len() <= 6 * 1024 * 1024 {
-                    if let Ok(v) = serde_json::from_str(r.body()) {
+                if let Some(body) = verify(r.body(), 6 * 1024 * 1024) {
+                    if let Ok(v) = serde_json::from_str(body) {
                         let _ = ui.send_event(Message::Ui(v));
                     }
                 }
@@ -247,12 +252,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         overlay: false,
         ready: false,
         last_expire: Instant::now(),
+        titles_dirty: false,
+        last_popup: None,
     };
     let mut tick = Instant::now();
     el.run(move |ev, target, control| {
         #[cfg(target_os = "macos")]
         let _keep = &_menu;
         match ev {
+            Event::LoopDestroyed => app.save(),
             Event::Opened { urls } => {
                 for url in urls {
                     if let Some(url) = web(url.as_str()) {
@@ -382,10 +390,12 @@ impl Browser {
         let profile = self.session.profile_for(tab.space);
         let store = self.session.identity(profile).unwrap().store;
         let ctx = preview::context(&mut self.sites, &self.profile, store, profile);
+        self.serial -= 1;
+        let source = self.serial;
         let builder = site_builder(
             ctx,
             &self.proxy,
-            id,
+            source,
             &tab.url,
             store,
             self.addons.native(profile),
@@ -397,6 +407,7 @@ impl Browser {
         self.pages.insert(
             id,
             Page {
+                source,
                 view,
                 profile,
                 loading: Some(Instant::now()),
@@ -465,7 +476,7 @@ impl Browser {
             self.last_expire = Instant::now();
             self.sync();
         }
-        let mut change = false;
+        let mut change = std::mem::take(&mut self.titles_dirty);
         for id in [self.session.active(), self.second] {
             if id == 0 {
                 continue;
@@ -486,7 +497,33 @@ impl Browser {
             self.save();
         }
     }
-    fn handle(&mut self, m: Message) {
+    fn handle(&mut self, mut m: Message) {
+        // A restored tab can have the same tab ID but a completely new view
+        // and cookie store. Resolve the sending view before acting on events.
+        if let Message::Page(id, _)
+        | Message::Load(id, _)
+        | Message::Title(id, _)
+        | Message::Download(id, _, _)
+        | Message::Popup(id, _) = &mut m
+        {
+            if !self.previews.contains_key(id) {
+                let Some((&tab, _)) = self.pages.iter().find(|(_, p)| p.source == *id) else {
+                    return;
+                };
+                *id = tab;
+            }
+        }
+        // Bound automatic popups independently of user-selected new tabs.
+        if matches!(&m,Message::Popup(id,_) if self.has(*id)||self.previews.contains_key(id)) {
+            let now = Instant::now();
+            if self
+                .last_popup
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(2))
+            {
+                return;
+            }
+            self.last_popup = Some(now);
+        }
         match m {
             Message::Download(id, name, ok) => {
                 if let Some(profile) = self.pages.get(&id).map(|p| p.profile).or_else(|| {
@@ -567,10 +604,10 @@ impl Browser {
             Message::Title(id, title) => {
                 if self.pages.contains_key(&id) && !title.is_empty() {
                     if let Some(t) = self.session.tab_mut(id) {
-                        t.title = title;
-                        self.address(id);
-                        self.render();
-                        self.save();
+                        if t.title != title {
+                            t.title = title;
+                            self.titles_dirty = true;
+                        }
                     }
                 }
             }
@@ -589,6 +626,26 @@ impl Browser {
                 }
             }
             Message::Popup(id, url) if self.has(id) && !self.overlay && !self.peeking() => {
+                // A website cannot select a different sign-in profile through
+                // popup routing without an explicit user decision.
+                let (_, space) = self.session.route(&url, "Popup", false);
+                let destination = self.session.profile_for(space);
+                if self.session.profile_for(self.session.current) != destination {
+                    let host = url::Url::parse(&url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    let name = &self.session.identity(destination).unwrap().name;
+                    if security::transient(&url) {
+                        self.open(&url, "new");
+                        return;
+                    }
+                    if rfd::MessageDialog::new().set_title("Switch profile for this popup?")
+                        .set_description(format!("A site asked to open {host}. Your routing rule would open it with the {name} profile. Allow this switch?"))
+                        .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{
+                        return;
+                    }
+                }
                 self.route(&url, "Popup", false);
             }
             Message::Page(id, msg) if self.has(id) && !self.overlay && !self.peeking() => {
@@ -951,7 +1008,10 @@ impl Browser {
                         .extension()
                         .and_then(|s| s.to_str())
                         .is_some_and(|s| matches!(s.to_lowercase().as_str(), "html" | "htm"));
-                    let batch = import::Import::parse(&std::fs::read_to_string(file)?, html)?;
+                    let batch = import::Import::parse(
+                        std::str::from_utf8(&profile::read_limited(&file, 16 * 1024 * 1024)?)?,
+                        html,
+                    )?;
                     self.js("preview", batch.preview());
                     self.pending = Some(batch);
                 }
@@ -1028,7 +1088,9 @@ fn site_builder<'a>(
         .with_focused(false)
         .with_back_forward_navigation_gestures(true)
         .with_hotkeys_zoom(false)
-        .with_navigation_handler(|url| web(&url).is_some())
+        .with_devtools(false)
+        .with_clipboard(false)
+        .with_navigation_handler(|url| security::may_navigate(&url))
         .with_permission_handler(|_| wry::PermissionResponse::Deny)
         .with_new_window_req_handler(move |url, _| {
             if let Some(url) = web(&url) {
@@ -1049,7 +1111,7 @@ fn site_builder<'a>(
                 .unwrap_or("download");
             if let Some(path) = rfd::FileDialog::new()
                 .set_title("Save download")
-                .set_file_name(name)
+                .set_file_name(label(name))
                 .save_file()
             {
                 *dest = path;

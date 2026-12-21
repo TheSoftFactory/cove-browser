@@ -4,20 +4,20 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Part {
     origins: Vec<String>,
     css: String,
     js: String,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Addon {
     name: String,
     enabled: bool,
     profile: Id,
     parts: Vec<Part>,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
     items: Vec<Addon>,
     native: HashMap<Id, PathBuf>,
@@ -51,7 +51,7 @@ fn read(dir: &Path, file: &str, remaining: &mut usize) -> Result<String> {
     {
         return Err("Extensions must fit in 1 MiB".into());
     }
-    let raw = fs::read_to_string(&path)?;
+    let raw = String::from_utf8(profile::read_limited(&path, *remaining)?)?;
     *remaining = remaining
         .checked_sub(raw.len())
         .ok_or("Extension too large")?;
@@ -151,7 +151,7 @@ impl Catalog {
     pub fn load(dir: &Path) -> Result<Self> {
         let file = dir.join("addons.json");
         let mut c: Self = if file.exists() {
-            serde_json::from_slice(&fs::read(file)?)?
+            serde_json::from_slice(&profile::read_limited(&file, 32 * 1024 * 1024)?)?
         } else {
             Self::default()
         };
@@ -168,6 +168,12 @@ impl Catalog {
         self.boot.get(&profile).cloned()
     }
     pub fn change(&mut self, root: &Path, profile: Id, op: &str, index: usize) -> Result<()> {
+        let mut next = self.clone();
+        next.apply_change(root, profile, op, index)?;
+        *self = next;
+        Ok(())
+    }
+    fn apply_change(&mut self, root: &Path, profile: Id, op: &str, index: usize) -> Result<()> {
         match op {
             "installAddon" => {
                 let Some(dir) = rfd::FileDialog::new()
@@ -218,7 +224,11 @@ impl Catalog {
             }
             _ => return Err("No such add-on".into()),
         }
-        profile::atomic(&root.join("addons.json"), &serde_json::to_vec(self)?)?;
+        let payload = serde_json::to_vec(self)?;
+        if payload.len() > 32 * 1024 * 1024 {
+            return Err("Remove an extension before installing more.".into());
+        }
+        profile::atomic(&root.join("addons.json"), &payload)?;
         Ok(())
     }
 }
@@ -242,6 +252,9 @@ impl Browser {
         else {
             return;
         };
+        if security::transient(url.as_str()) {
+            return;
+        }
         let origin = url.origin().ascii_serialization();
         let mut css = String::new();
         for item in self
@@ -255,8 +268,8 @@ impl Browser {
                 css.push('\n');
                 if run_scripts && !part.js.is_empty() {
                     let _ = view.evaluate_script(&format!(
-                        "(()=>{{if(location.origin!=={})return;\n{}\n}})()",
-                        json!(origin),
+                        "(()=>{{if(location.href!=={}||document.querySelector('input[type=password]'))return;\n{}\n}})()",
+                        json!(url.as_str()),
                         part.js
                     ));
                 }
@@ -270,9 +283,12 @@ impl Browser {
         {
             css.push_str(&b.css);
         }
-        let _=view.evaluate_script(&format!(r#"(()=>{{if(location.origin!=={})return;
+        if css.is_empty() && run_scripts {
+            return;
+        }
+        let _=view.evaluate_script(&format!(r#"(()=>{{if(location.href!=={}||document.querySelector('input[type=password]'))return;
         document.querySelector('style[data-cove-user-style]')?.remove();
-        const css={};if(css){{const el=document.createElement('style');el.dataset.coveUserStyle='';el.textContent=css;(document.head||document.documentElement).append(el)}}}})()"#,json!(origin),json!(css)));
+        const css={};if(css){{const el=document.createElement('style');el.dataset.coveUserStyle='';el.textContent=css;(document.head||document.documentElement).append(el)}}}})()"#,json!(url.as_str()),json!(css)));
     }
 }
 #[cfg(test)]

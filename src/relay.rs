@@ -4,6 +4,7 @@ use super::*;
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MAX: usize = 16 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
@@ -26,6 +27,7 @@ struct Bundle {
 }
 impl Bundle {
     fn capture(device: &str, name: &str, s: &Session) -> Self {
+        let s = s.durable();
         let links = s
             .tabs
             .iter()
@@ -131,7 +133,7 @@ pub struct Relay {
     dir: PathBuf,
     device: String,
     name: String,
-    key: [u8; 32],
+    key: Zeroizing<[u8; 32]>,
     previous: Vec<u8>,
     others: Vec<Bundle>,
     checked: Instant,
@@ -172,7 +174,7 @@ impl Relay {
         };
         let path = local.join("device");
         let device = if path.exists() {
-            fs::read_to_string(path)?
+            String::from_utf8(profile::read_limited(&path, 24)?)?
         } else {
             let id = hex::encode(random::<12>());
             profile::atomic(&path, id.as_bytes())?;
@@ -185,7 +187,7 @@ impl Relay {
             dir,
             device,
             name,
-            key,
+            key: Zeroizing::new(key),
             previous: vec![],
             others: vec![],
             checked: Instant::now(),
@@ -194,7 +196,7 @@ impl Relay {
         Ok(this)
     }
     pub fn key(&self) -> String {
-        hex::encode(self.key)
+        hex::encode(self.key.as_slice())
     }
     pub fn status(&self) -> Value {
         json!({"name":self.name,"peers":self.others.iter().map(|b|json!({"name":label(&b.name),"time":b.time,"id":b.device,"links":b.links.len(),"boards":b.boards.len()})).collect::<Vec<_>>()})
@@ -234,6 +236,7 @@ impl Relay {
     }
     fn scan(&mut self, first: bool) -> Result<()> {
         let mut peers = vec![];
+        let mut total = 0u64;
         let mut checked = 0;
         let mut unlocked = 0;
         for entry in fs::read_dir(&self.dir)?.flatten() {
@@ -258,7 +261,14 @@ impl Relay {
             if entry.metadata()?.len() > MAX as u64 {
                 continue;
             }
-            if let Ok(b) = open(&self.key, &fs::read(entry.path())?) {
+            if id == self.device && !first {
+                continue;
+            }
+            total += entry.metadata()?.len();
+            if total > 64 * 1024 * 1024 {
+                return Err("Shared folder exceeds 64 MiB".into());
+            }
+            if let Ok(b) = open(&self.key, &profile::read_limited(&entry.path(), MAX)?) {
                 if b.device == id {
                     unlocked += 1;
                     if b.device != self.device {
@@ -324,5 +334,20 @@ mod tests {
         assert_eq!(desktop.merge(&mut second, &laptop.device).unwrap(), 0);
         assert!(second.boosts.is_empty());
         assert!(second.validate());
+    }
+
+    #[test]
+    fn snapshots_exclude_transient_parameters() {
+        let mut s = Session::default();
+        s.insert(
+            1,
+            "",
+            "https://example.org/callback#access_token=DEMO_ONCE",
+            0,
+            false,
+        );
+        let snap = Bundle::capture("laptop", "Test", &s);
+        assert!(!serde_json::to_string(&snap).unwrap().contains("DEMO_ONCE"));
+        assert!(snap.valid());
     }
 }

@@ -22,15 +22,22 @@ impl Activity {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let mut log: Self = serde_json::from_slice(&fs::read(path)?)?;
-        log.visits.retain(|v| web(&v.url).is_some());
+        let mut log: Self =
+            serde_json::from_slice(&profile::read_limited(&path, 64 * 1024 * 1024)?)?;
+        let before = log.visits.len();
+        log.visits.retain(|v| {
+            web(&v.url).is_some() && !security::transient(&v.url) && !security::transient(&v.title)
+        });
+        if log.visits.len() != before {
+            log.persist(dir)?;
+        }
         Ok(log)
     }
     fn persist(&self, dir: &Path) -> std::io::Result<()> {
         profile::atomic(&dir.join("history.json"), &serde_json::to_vec(self)?)
     }
     pub fn visit(&mut self, dir: &Path, profile: Id, t: &Tab) -> std::io::Result<()> {
-        if !self.enabled {
+        if !self.enabled || security::transient(&t.url) || security::transient(t.title()) {
             return Ok(());
         }
         self.visits
@@ -122,5 +129,19 @@ mod tests {
         assert_eq!(saved.visits.len(), 1);
         assert!(saved.downloads.is_empty());
         assert_eq!(saved.view(2)["visits"], json!([]));
+    }
+
+    #[test]
+    fn no_sign_in_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut a = Activity {
+            enabled: true,
+            ..Activity::default()
+        };
+        let mut s = Session::default();
+        let id = s.insert(1, "", "https://example.org/cb?code=ONCE", 0, false);
+        a.visit(tmp.path(), 0, s.tab(id).unwrap()).unwrap();
+        assert!(a.visits.is_empty());
+        assert!(!tmp.path().join("history.json").exists());
     }
 }

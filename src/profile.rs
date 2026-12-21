@@ -13,7 +13,14 @@ pub struct Profile {
 }
 impl Profile {
     pub fn open(dir: PathBuf) -> io::Result<(Self, Session)> {
-        fs::create_dir_all(&dir)?;
+        private_dir(&dir)?;
+        if dir
+            .join("busy")
+            .symlink_metadata()
+            .is_ok_and(|m| !m.is_file())
+        {
+            return Err(io::Error::other("Invalid profile lock"));
+        }
         let lock = File::options()
             .write(true)
             .create(true)
@@ -26,14 +33,26 @@ impl Profile {
             )
         })?;
         let path = dir.join("session.json");
-        let (state, last) = match fs::read(&path) {
+        let (state, last) = match read_limited(&path, SESSION_LIMIT) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (Session::default(), vec![]),
             Err(e) => return Err(e),
             Ok(bytes) => {
-                let s=serde_json::from_slice::<Session>(&bytes).ok().filter(Session::validate)
-                    .ok_or_else(||io::Error::other(format!("Cannot read {}. It has been left intact. Check previous.json in the same folder.",path.display())))?;
-                atomic(&dir.join("previous.json"), &bytes)?;
-                (s, bytes)
+                let invalid = || {
+                    io::Error::other(format!("Cannot read {}. It has been left intact. Check previous.json in the same folder.",path.display()))
+                };
+                let mut s: Session = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+                s.rules.retain(|r| !crate::security::transient(&r.pattern));
+                if !s.validate() {
+                    return Err(invalid());
+                }
+                s.normalize_links();
+                let s = s.durable().into_owned();
+                let clean = serde_json::to_vec(&s)?;
+                atomic(&dir.join("previous.json"), &clean)?;
+                if clean != bytes {
+                    atomic(&path, &clean)?;
+                }
+                (s, clean)
             }
         };
         Ok((
@@ -46,7 +65,12 @@ impl Profile {
         ))
     }
     pub fn save(&mut self, s: &Session) -> io::Result<()> {
-        let bytes = serde_json::to_vec(s)?;
+        let bytes = serde_json::to_vec(&s.durable())?;
+        if bytes.len() > SESSION_LIMIT {
+            return Err(io::Error::other(
+                "Session too large. Export links and close unused tabs.",
+            ));
+        }
         if bytes != self.last {
             atomic(&self.dir.join("session.json"), &bytes)?;
             self.last = bytes;
@@ -61,13 +85,70 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     f.persist(path)?;
     Ok(())
 }
+const SESSION_LIMIT: usize = 64 * 1024 * 1024;
+
+pub fn private_dir(dir: &Path) -> io::Result<()> {
+    if !dir.is_absolute() {
+        return Err(io::Error::other(
+            "Choose an absolute, dedicated Cove directory",
+        ));
+    }
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    let info = dir.symlink_metadata()?;
+    if !info.is_dir() {
+        return Err(io::Error::other("Cove needs a real directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if info.permissions().mode() & 0o077 != 0 {
+            // Migrate legacy data directories without chmod on arbitrary user paths.
+            if (dir.join("session.json").is_file() && dir.join("busy").is_file())
+                || (dir.file_name().is_some_and(|n| n == "incoming")
+                    && dir.parent().is_some_and(|p| p.join("busy").is_file()))
+            {
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            } else {
+                return Err(io::Error::other(
+                    "Choose a dedicated profile directory accessible only to your user.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+pub fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let info = path.symlink_metadata()?;
+    if !info.is_file() || info.len() > limit as u64 {
+        return Err(io::Error::other(
+            "Expected an ordinary file within the size limit",
+        ));
+    }
+    let mut data = Vec::with_capacity(info.len() as usize);
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(io::Error::other("File exceeds the size limit"));
+    }
+    Ok(data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn lock_and_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_owned();
+        let path = dir.path().join("data");
         let (mut p, mut s) = Profile::open(path.clone()).unwrap();
         assert!(Profile::open(path.clone()).is_err());
         s.current = 2;
@@ -83,5 +164,38 @@ mod tests {
             fs::read_to_string(path.join("session.json")).unwrap(),
             "oops"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_and_directory() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("profile");
+        let (mut profile, s) = Profile::open(p.clone()).unwrap();
+        profile.save(&s).unwrap();
+        for path in [&p, &p.join("session.json")] {
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+        assert!(read_limited(&p.join("session.json"), 10).is_err());
+        let other = dir.path().join("other");
+        symlink(&p, &other).unwrap();
+        assert!(private_dir(&other).is_err());
+    }
+    #[test]
+    fn sanitize_old_session_before_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("upgrade");
+        let (p, mut s) = Profile::open(dir.clone()).unwrap();
+        drop(p);
+        s.insert(1, "", "https://example.org/?token=DEMO_ONCE", 0, false);
+        fs::write(dir.join("session.json"), serde_json::to_vec(&s).unwrap()).unwrap();
+        let (_p, s) = Profile::open(dir.clone()).unwrap();
+        assert_eq!(s.tabs.last().unwrap().url, "https://example.org/");
+        for name in ["session.json", "previous.json"] {
+            assert!(!fs::read_to_string(dir.join(name))
+                .unwrap()
+                .contains("DEMO_ONCE"));
+        }
     }
 }

@@ -114,6 +114,9 @@ impl Browser {
                     self.session.identity(new).ok_or("Unknown profile")?;
                     if new != profile {
                         self.session.reset_shared();
+                        for tab in self.session.tabs.iter_mut().filter(|t| t.space == cur) {
+                            security::redact_tab(tab);
+                        }
                         let room = self
                             .session
                             .spaces
@@ -181,6 +184,7 @@ impl Browser {
             "saveBoard" => {
                 let mut b: Board = serde_json::from_value(v["board"].clone())?;
                 b.title = label(&b.title);
+                security::clean_board(&mut b);
                 if !b.valid() {
                     return Err("Check the title, links or canvas size.".into());
                 }

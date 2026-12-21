@@ -16,7 +16,10 @@ pub fn web(raw: &str) -> Option<String> {
     if raw.len() > 32_768 || raw.chars().any(char::is_control) {
         return None;
     }
-    let u = Url::parse(raw).ok()?;
+    let mut u = Url::parse(raw).ok()?;
+    if u.scheme() == "http" && !crate::security::loopback(&u) {
+        u.set_scheme("https").ok()?;
+    }
     (matches!(u.scheme(), "http" | "https")
         && u.has_host()
         && u.username().is_empty()
@@ -54,6 +57,12 @@ pub fn resolve(input: &str, engine: &str) -> Result<String, &'static str> {
         if let Some(u) = web(&format!("{scheme}://{s}")) {
             return Ok(u);
         }
+    }
+    if !s.chars().any(char::is_whitespace)
+        && host.contains('@')
+        && (s.contains('/') || s.contains(':'))
+    {
+        return Err("Remove credentials from the address.");
     }
     if Url::parse(s).is_ok() || s.contains("://") || s.starts_with("file:") {
         return Err("Only HTTP and HTTPS addresses without embedded credentials are supported.");
@@ -293,6 +302,9 @@ impl Session {
             return;
         };
         let mut t = self.tabs.remove(index);
+        if self.profile_for(t.space) != self.profile_for(space) {
+            crate::security::redact_tab(&mut t);
+        }
         t.space = space;
         t.folder = folder;
         t.touched = now();
@@ -317,7 +329,8 @@ impl Session {
         let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        let t = self.tabs.remove(pos);
+        let mut t = self.tabs.remove(pos);
+        crate::security::redact_tab(&mut t);
         for s in &mut self.spaces {
             if s.active == id {
                 s.active = self

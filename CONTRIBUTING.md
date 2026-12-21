@@ -6,10 +6,13 @@ The folder containing Cargo.toml is the project root. Use stable Rust, the nativ
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo audit --deny warnings
 cargo build --release --locked
 ```
 
 On Unix, run a separate test instance with `COVE_PROFILE="$(mktemp -d)" cargo run --locked`. On Windows use a fresh directory in `$env:TEMP` as `$env:COVE_PROFILE`. Avoid real logins when testing a patch. The design map is at the end of README.md.
+
+Install the optional audit command with `cargo install cargo-audit --version 0.23.0 --locked`. Keep the package-wide unsafe-code prohibition enabled.
 
 ## Publication checks
 

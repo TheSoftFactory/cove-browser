@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-@NONCE@'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cove</title>
 <style>/*CSS*/</style>
@@ -30,6 +30,6 @@
 <div id="menu" hidden></div>
 <div id="shade" hidden><section id="dialog" role="dialog" aria-modal="true"></section></div>
 <div id="toast" role="status" hidden></div>
-<script>/*SCENE*/
+<script nonce="@NONCE@">/*SCENE*/
 /*JS*/</script>
 </body></html>

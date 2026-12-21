@@ -333,6 +333,7 @@ fn md(s: &str) -> String {
         .replace(']', "\\]")
 }
 pub fn export(s: &Session) -> String {
+    let s = s.durable();
     let mut out = String::from("# Spaces and tabs\n\n## Favorites\n");
     let add = |out: &mut String, t: &Tab| {
         let url = t.pin.as_deref().unwrap_or(&t.url);

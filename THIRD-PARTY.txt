@@ -145,7 +145,6 @@ powerfmt v0.2.1  |  MIT OR Apache-2.0  |  https://crates.io/crates/powerfmt/0.2.
 proc-macro-crate v3.5.0  |  MIT OR Apache-2.0  |  https://crates.io/crates/proc-macro-crate/3.5.0
 proc-macro2 v1.0.107  |  MIT OR Apache-2.0  |  https://crates.io/crates/proc-macro2/1.0.107
 pulldown-cmark v0.13.6  |  MIT  |  https://crates.io/crates/pulldown-cmark/0.13.6
-quick-xml v0.38.4  |  MIT  |  https://crates.io/crates/quick-xml/0.38.4
 quick-xml v0.41.0  |  MIT  |  https://crates.io/crates/quick-xml/0.41.0
 quote v1.0.47  |  MIT OR Apache-2.0  |  https://crates.io/crates/quote/1.0.47
 rand_core v0.6.4  |  MIT OR Apache-2.0  |  https://crates.io/crates/rand_core/0.6.4
@@ -6647,7 +6646,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ======================================================================
-quick-xml v0.38.4 / LICENSE-MIT.md
 quick-xml v0.41.0 / LICENSE-MIT.md
 
 The MIT License (MIT)
