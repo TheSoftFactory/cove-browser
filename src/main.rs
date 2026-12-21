@@ -414,17 +414,30 @@ impl Browser {
             .collect();
         self.js("update",json!({"protected":protected,"s":&self.session,"id":id,"second":self.second,"back":can_back,"forward":can_fwd,"loading":loading,"mac":cfg!(target_os="macos"),"windows":cfg!(target_os="windows"),"addons":self.addons.list(),"paired":self.relay.is_some()}));
     }
-    fn layout(&self) {
-        let (w, h) = self.host.size();
-        let left = if self.session.sidebar {
-            self.session.width
-        } else {
-            7
-        };
+    fn page_bounds(&self, id: Id, left: u32, w: u32, h: u32) -> Rect {
         let gap = 7;
         let top = 45;
         let width = w.saturating_sub(left + gap);
-        let height = h.saturating_sub(top + gap);
+        let half = width.saturating_sub(gap) / 2;
+        let (x, dx) = if self.second == 0 || !self.has(id) {
+            (left, width)
+        } else if id == self.second {
+            (left + half + gap, width.saturating_sub(half + gap))
+        } else {
+            (left, half)
+        };
+        rect(x, top, dx, h.saturating_sub(top + gap))
+    }
+    fn sidebar_width(&self) -> u32 {
+        if self.session.sidebar {
+            self.session.width
+        } else {
+            7
+        }
+    }
+    fn layout(&self) {
+        let (w, h) = self.host.size();
+        let left = self.sidebar_width();
         let _ = self.shell.set_bounds(rect(0, 0, w, h));
         let peek = self.peeking();
         for p in self.previews.values() {
@@ -433,15 +446,7 @@ impl Browser {
         for (&id, p) in &self.pages {
             let show = self.has(id) && !self.overlay && !peek;
             if show {
-                let half = width.saturating_sub(gap) / 2;
-                let (x, dx) = if self.second == 0 {
-                    (left, width)
-                } else if id == self.second {
-                    (left + half + gap, width - half - gap.min(width - half))
-                } else {
-                    (left, half)
-                };
-                let _ = p.view.set_bounds(rect(x, top, dx, height));
+                let _ = p.view.set_bounds(self.page_bounds(id, left, w, h));
             }
             let _ = p.view.set_visible(show);
         }
@@ -452,6 +457,10 @@ impl Browser {
         };
         let profile = self.session.profile_for(tab.space);
         let store = self.session.identity(profile).unwrap().store;
+        // Start hidden loads at their actual viewport. The generic builder's
+        // temporary 1x1 frame can force a very tall layout on background tabs.
+        let (w, h) = self.host.size();
+        let bounds = self.page_bounds(id, self.sidebar_width(), w, h);
         let ctx = preview::context(&mut self.sites, &self.profile, store, profile)?;
         self.serial -= 1;
         let source = self.serial;
@@ -464,7 +473,7 @@ impl Browser {
             self.addons.native(profile),
             self.popups.handler(&self.proxy, source, false),
         );
-        let view = self.host.child(builder)?;
+        let view = self.host.child(builder.with_bounds(bounds))?;
         if tab.zoom != 100 {
             let _ = view.zoom(tab.zoom as f64 / 100.);
         }
@@ -728,7 +737,7 @@ impl Browser {
                         return;
                     }
                 }
-                self.route(&url, "Popup", false);
+                self.route(&url, "Popup");
             }
             Message::Page(id, msg) if self.has(id) && !self.overlay && !self.peeking() => {
                 if msg == "focus" {
@@ -880,7 +889,9 @@ impl Browser {
             "ready" => {
                 self.ready = true;
                 // Open launch URLs when the controls are ready, without waiting for the inbox timer.
-                self.poll_tools();
+                if self.poll_tools() {
+                    return Ok(());
+                }
             }
             "drag" => {
                 let _ = self.host.window.drag_window();
@@ -912,7 +923,7 @@ impl Browser {
                             v["mode"] == "little",
                         ));
                     }
-                    _ => self.route(&url, "Cove", false),
+                    _ => self.route(&url, "Cove"),
                 }
                 return Ok(());
             }

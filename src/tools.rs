@@ -1,14 +1,10 @@
 use super::*;
 
 impl Browser {
-    pub fn poll_tools(&mut self) {
+    pub fn poll_tools(&mut self) -> bool {
         self.updater.check(&self.proxy, false);
         self.incoming.extend(Incoming::drain(&self.profile.dir));
-        if !self.overlay {
-            for msg in std::mem::take(&mut self.incoming) {
-                self.route(&msg.url, &msg.source, true);
-            }
-        }
+        let opened = self.receive_links();
         for p in self.previews.values_mut() {
             p.refresh();
         }
@@ -21,6 +17,7 @@ impl Browser {
                 self.js("syncStatus", payload);
             }
         }
+        opened
     }
     pub fn tool(&mut self, op: &str, v: &Value) -> Result<(), Box<dyn Error>> {
         let text = v["text"].as_str().unwrap_or_default();

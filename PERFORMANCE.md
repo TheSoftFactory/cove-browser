@@ -80,7 +80,7 @@ The cumulative median fell by 25 ms (1.1%). The change at the first checkpoint w
 python3 -B tools/compare_cpu.py /path/to/older/cove /path/to/newer/cove --pairs 4 --workload idle --startup
 ~~~
 
-## Method and limitations
+## Method and limitations for experiments 1–3
 
 Apple M1 with eight cores, 16 GiB RAM, macOS 27.3. Each experiment alternates A/B then B/A for four pairs per workload, with a fresh profile per launch. The first two experiments cover 32 launches. The separate cumulative check adds eight more. All use the packaged executables, local HTTP, automatic updates disabled and no extensions or open sign-in popups. Each test page contains 200 static cards. The animated page also repaints 120 bars on a 640 × 200 canvas.
 
@@ -95,6 +95,54 @@ python3 -B tools/compare_cpu.py /path/to/older/cove /path/to/newer/cove --pairs 
 ~~~
 
 The script outputs one JSON record per launch. The first executable is A. The second is B. Compare only launches from the same batch and workload. Inspect the helper counts before drawing conclusions.
+
+## Experiment 4 · Ten tabs at launch
+
+**The batched launch opened all ten tabs 103 ms sooner.** The browser spent less CPU time overall. The five-second early window is still variable.
+
+### Where the spike came from
+
+On this M1, three new alternating pairs of the released builds gave medians of 4.323% for 0.4.0 and 4.752% for 0.4.1 between three and eight seconds after the last page reported ready. The WebContent share moved from 2.815% to 3.364%. In each 0.4.1 run, 61–66% of that window's CPU time landed in its first second. The WebContent processes used 115–142 ms of those 130–163 ms. The counters localize the work to a process group and time window. They cannot identify an internal WebKit function.
+
+Cumulative CPU from launch through ready plus eight seconds was 2,215 ms on 0.4.0 and 2,206 ms on 0.4.1. Work around the three-second boundary can have a large effect on the reported five-second number.
+
+### What changed
+
+Cove used to select, lay out, redraw and save each new tab separately and sync again at the end of startup. It now applies the routing rules in sequence, starts the background loads at the page viewport size and presents the final selection once. Every requested page still loads. The start page begins hidden until the controls need it. An empty set of active scripts and Boosts skips a native URL query on page load.
+
+| Median of six launches per build | 0.4.1 | Batched launch | Pairs lower with change |
+| --- | ---: | ---: | ---: |
+| All ten tabs ready | 1,194 ms | 1,091 ms | 6/6 |
+| Cumulative CPU through ready + 3 s | 2,040 ms | 2,015 ms | 6/6 |
+| Cumulative CPU through ready + 8 s | 2,303 ms | 2,248 ms | 5/6 |
+| Cumulative CPU through ready + 20 s | 2,341 ms | 2,271 ms | 4/6 |
+| Early CPU, +3 to +8 s | 5.560% | 5.355% | 2/6 |
+| Settled CPU, +8 to +20 s | 0.201% | 0.214% | 2/6 |
+| RSS at +20 s | 517.1 MiB | 513.8 MiB | 6/6 |
+
+The median within-pair difference for early CPU was **+0.266 percentage points** even though the separate medians fell. With ranges of 2.55–5.93% and 3.06–5.92%, there is no reliable improvement in this narrow interval. Cumulative CPU through eight seconds fell 2.4% and wall time to readiness fell 8.6%. The two changes measure different things.
+
+The twelve fresh launches alternated order in pairs. Each had one host, eleven WebContent processes including controls, one networking helper and one GPU helper. The local pages and hardware were the same as above. The new measurements used high-resolution process counters with sample times relative to the last ready callback. Use the optional Python dependency `psutil` (tested with 7.2.2) for tracing. The two commands below check routing and repeat the measurement.
+
+~~~sh
+python3 -B tools/batch_smoke.py /path/to/newer/cove
+python3 -B tools/compare_cpu.py /path/to/older/cove /path/to/newer/cove --pairs 6 --workload idle --trace
+~~~
+
+### Ten public sites in a running browser
+
+After starting Cove with a clean temporary workspace, we allowed five seconds, measured a six-second baseline and then dispatched nine public links. Hacker News followed after two seconds. A loopback server confirmed ten redirect requests and Cove's session recorded all ten expected page titles on every run. The sites were Apple, BBC News, the Rust repository on GitHub, MDN JavaScript, NASA, Python, Yosemite National Park, Rust, Wikipedia's Web browser article and Hacker News.
+
+| Median of three runs | 0.4.1 | Batched launch |
+| --- | ---: | ---: |
+| CPU during first 15 s | 89.47% | 91.04% |
+| CPU from 25–55 s | 3.85% | 4.16% |
+| Summed RSS | 1,793.5 MiB | 1,765.9 MiB |
+| RSS above baseline | 1,585.7 MiB | 1,572.1 MiB |
+
+The order alternated between pairs. CPU includes the host and WebKit processes in the app's macOS resource group, with 100% representing one full core. First-window host CPU went from 7.72% to 7.65% and WebContent CPU from 53.16% to 54.74%. Each is a separate median. The RSS value for a run is the median of four samples at 25, 35, 45 and 55 seconds. Shared pages can be counted multiple times.
+
+The third pair continued through 115 seconds. The last minute used 3.62% on the release and 3.68% on the patch. The results do not demonstrate a consistent live CPU reduction. Changing site content, timing and cache state can dominate small differences. These live measurements begin at URL dispatch in a running app and should be compared separately from the controlled startup trials.
 
 ---
 

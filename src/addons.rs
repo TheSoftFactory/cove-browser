@@ -295,6 +295,20 @@ impl Browser {
         } else {
             return;
         };
+        if run_scripts
+            && !self
+                .addons
+                .items
+                .iter()
+                .any(|a| a.enabled && a.profile == profile)
+            && !self
+                .session
+                .boosts
+                .iter()
+                .any(|b| b.enabled && b.profile == profile)
+        {
+            return;
+        }
         let Some(url) = view
             .url()
             .ok()

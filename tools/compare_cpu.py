@@ -35,7 +35,32 @@ def counters(host=None):
     return time.monotonic(), by_pid
 
 
-def trial(executable, tabs, animated, startup=False):
+def trace_processes(host, before, ready):
+    """Read cumulative high-resolution CPU times without collecting process arguments."""
+    import psutil
+
+    processes = {
+        pid: (psutil.Process(pid), role)
+        for pid, (role, _, _) in counters(host)[1].items()
+        if pid not in before
+    }
+    samples = {}
+    for offset in [0.25, 1, 2, 3, 4, 5, 6, 7, 8, 20]:
+        time.sleep(max(0, ready + offset - time.monotonic()))
+        sample = {}
+        stamp = time.monotonic()
+        for pid, (process, role) in processes.items():
+            try:
+                if process.is_running():
+                    cpu = process.cpu_times()
+                    sample[pid] = role, cpu.user + cpu.system, process.memory_info().rss / 1048576
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        samples[offset] = stamp, sample
+    return samples
+
+
+def trial(executable, tabs, animated, startup=False, trace=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
         server.ready, server.fps = {}, []
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -51,13 +76,18 @@ def trial(executable, tabs, animated, startup=False):
                 if time.monotonic() - start > 30 or app.poll() is not None:
                     raise RuntimeError("Could not load every test tab")
                 time.sleep(.03)
-            time.sleep(3)
-            t0, first = counters(app.pid)
-            time.sleep(5)
-            t1, mid = counters(app.pid)
-            if not startup:
-                time.sleep(12)
-            t2, last = counters(app.pid)
+            if trace:
+                ready = max(t for t, _ in server.ready.values())
+                snapshots = trace_processes(app.pid, before, ready)
+                (t0, first), (t1, mid), (t2, last) = (snapshots[n] for n in (3, 8, 20))
+            else:
+                time.sleep(3)
+                t0, first = counters(app.pid)
+                time.sleep(5)
+                t1, mid = counters(app.pid)
+                if not startup:
+                    time.sleep(12)
+                t2, last = counters(app.pid)
         finally:
             if app.poll() is None:
                 app.terminate()
@@ -66,6 +96,9 @@ def trial(executable, tabs, animated, startup=False):
         time.sleep(1.5)
         _, after = counters()
         pids = (first.keys() & mid.keys() & last.keys()) - before.keys() - after.keys()
+        if trace:
+            for _, sample in snapshots.values():
+                pids.intersection_update(sample)
         if app.pid not in pids:
             raise RuntimeError("Browser host absent")
         roles = [last[p][0] for p in pids]
@@ -88,7 +121,17 @@ def trial(executable, tabs, animated, startup=False):
                 result[role] = round(100 * delta / duration, 3)
             return dict(result, total=round(sum(result.values()), 3))
 
-        return dict(tabs=tabs, animated=animated, counts=counts,
+        extra = {}
+        if trace:
+            extra["cpu_ms"] = {
+                str(offset): round(1000 * sum(data[p][1] for p in pids), 2)
+                for offset, (_, data) in snapshots.items()
+            }
+            extra["web_content_ms_3_to_4"] = sorted(
+                round(1000 * (snapshots[4][1][p][1] - first[p][1]), 2)
+                for p in pids if first[p][0] == "WebContent"
+            )
+        return dict(tabs=tabs, animated=animated, counts=counts, **extra,
                     rss=round(sum(last[p][2] for p in pids), 1),
                     ready_ms=round((max(t for t, _ in server.ready.values()) - start) * 1000),
                     fps=round(statistics.median(server.fps), 1) if server.fps else None,
@@ -101,9 +144,16 @@ if __name__ == "__main__":
     parser.add_argument("executables", type=Path, nargs=2)
     parser.add_argument("--pairs", type=int, default=4)
     parser.add_argument("--workload", choices=["both", "idle", "active"], default="both")
-    parser.add_argument("--startup", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--trace", action="store_true",
+                      help="Use psutil for per-second CPU timing and include cumulative CPU ms")
+    mode.add_argument("--startup", action="store_true",
                         help="Count process CPU milliseconds from launch to 3 and 8 s after readiness")
     args = parser.parse_args()
+    if args.trace:
+        import importlib.util
+        if importlib.util.find_spec("psutil") is None:
+            parser.error("--trace needs the optional psutil package")
     if args.pairs < 1:
         parser.error("--pairs must be positive")
     for pair in range(args.pairs):
@@ -111,5 +161,5 @@ if __name__ == "__main__":
             if args.workload != "both" and active != (args.workload == "active"):
                 continue
             for side in ((1, 0) if pair % 2 else (0, 1)):
-                row = trial(args.executables[side].resolve(), 1 if active else 10, active, args.startup)
+                row = trial(args.executables[side].resolve(), 1 if active else 10, active, args.startup, args.trace)
                 print(json.dumps(dict(row, pair=pair+1, build="AB"[side])), flush=True)

@@ -145,7 +145,15 @@ impl Browser {
     pub fn peeking(&self) -> bool {
         self.peek_id().is_some()
     }
-    pub fn route(&mut self, url: &str, source: &str, external: bool) {
+    pub fn route(&mut self, url: &str, source: &str) {
+        if self.stage_link(url, source, false).is_some() {
+            self.sync();
+            self.focus();
+        }
+    }
+    // Route in delivery order so a rule that switches Spaces also determines
+    // the profile of the next link. Defer presenting the final selection.
+    fn stage_link(&mut self, url: &str, source: &str, external: bool) -> Option<Id> {
         let (target, space) = self.session.route(url, source, external);
         match target {
             Destination::Peek | Destination::Little => {
@@ -154,6 +162,7 @@ impl Browser {
                     space,
                     target == Destination::Little,
                 ));
+                None
             }
             _ => {
                 if space != self.session.current {
@@ -164,13 +173,42 @@ impl Browser {
                 if let Some(id) = self.peek_id() {
                     self.previews.remove(&id);
                 }
-                self.open(url, "new");
-                if external {
-                    self.host.window.set_minimized(false);
-                    self.host.window.set_focus();
+                let id = self.session.insert(self.session.current, "", url, 0, false);
+                if id == 0 {
+                    return None;
+                }
+                self.select(id);
+                Some(id)
+            }
+        }
+    }
+    pub fn receive_links(&mut self) -> bool {
+        if self.overlay || self.incoming.is_empty() {
+            return false;
+        }
+        let mut tabs = Vec::new();
+        for msg in std::mem::take(&mut self.incoming) {
+            if let Some(id) = self.stage_link(&msg.url, &msg.source, true) {
+                tabs.push(id);
+            }
+        }
+        if tabs.is_empty() {
+            return false;
+        }
+        // sync builds the final visible page. Start all other requested
+        // loads without bringing each view to the front, saving or redrawing.
+        for id in tabs {
+            if !self.has(id) {
+                if let Err(err) = self.build_page(id) {
+                    self.info(format!("Page could not open: {err}"));
                 }
             }
         }
+        self.sync();
+        self.host.window.set_minimized(false);
+        self.host.window.set_focus();
+        self.focus();
+        true
     }
     pub fn preview(
         &mut self,
