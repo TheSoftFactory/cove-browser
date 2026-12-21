@@ -11,6 +11,14 @@ cargo build --release --locked
 
 On Unix, run a separate test instance with `COVE_PROFILE="$(mktemp -d)" cargo run --locked`. On Windows use a fresh directory in `$env:TEMP` as `$env:COVE_PROFILE`. Avoid real logins when testing a patch. The design map is at the end of README.md.
 
+## Publication checks
+
+Review `tools/publication.py` and run `python3 tools/publication.py install` once per clone to enable the local checks. This installs a copy in Git’s private hooks directory. It preserves unrelated hooks. Reinstall after reviewing changes to the checker. Python 3 and Git are required.
+
+The checks look for restricted terms in staged files, paths, commit metadata and outgoing history. The fingerprints are case-insensitive. Errors identify the affected object without quoting the content. Run `python3 tools/publication.py history` to check reachable history and refs. Before uploading a release, run `python3 tools/publication.py files` followed by the release notes and artifact paths. ZIP entries are checked individually. Review screenshots and other visual content manually.
+
+GitHub Actions repeats the history and metadata checks on pushes and pull requests. Release checks run after publication. Local hooks work before publication only in clones where they are installed.
+
 ## Before submitting a change
 
 1. Add a focused test covering the change. Keep privilege checks in Rust. Escape all page-derived text before rendering it in the controls.

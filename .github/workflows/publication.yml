@@ -1,0 +1,32 @@
+name: Publication policy
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publication:
+    name: Publication check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review Git objects and metadata
+        run: |
+          python3 tools/publication.py history
+          python3 tools/publication.py event "$GITHUB_EVENT_PATH"
+      - name: Inspect published files
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          TAG: "${{ github.event.release.tag_name }}"
+        run: |
+          gh release download --dir "$RUNNER_TEMP/assets" -- "$TAG"
+          python3 tools/publication.py files "$RUNNER_TEMP/assets"
