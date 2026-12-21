@@ -52,7 +52,7 @@ fn category(s: &str) -> Option<Kind> {
 }
 impl Import {
     fn add(&mut self, g: &Group, title: &str, url: &str) {
-        let Some(url) = web(url.trim()) else {
+        let Some(url) = web(url.trim()).filter(|u| !crate::security::transient(u)) else {
             self.skipped += 1;
             return;
         };
@@ -328,7 +328,10 @@ fn folder_path(path: &[(usize, String)]) -> String {
     )
 }
 fn md(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\\', "\\\\")
         .replace('[', "\\[")
         .replace(']', "\\]")
 }
@@ -345,14 +348,17 @@ pub fn export(s: &Session) -> String {
         }
     }
     for space in &s.spaces {
-        out.push_str(&format!("\n## Space: {}\n\n### Pinned tabs\n", space.name));
+        out.push_str(&format!(
+            "\n## Space: {}\n\n### Pinned tabs\n",
+            md(&space.name)
+        ));
         for t in &s.tabs {
             if t.space == space.id && t.pin.is_some() && t.folder == 0 {
                 add(&mut out, t);
             }
         }
         for f in &space.folders {
-            out.push_str(&format!("\n#### Folder: {}\n", f.name));
+            out.push_str(&format!("\n#### Folder: {}\n", md(&f.name)));
             for t in &s.tabs {
                 if t.folder == f.id {
                     add(&mut out, t);
@@ -371,6 +377,18 @@ pub fn export(s: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_skips_callback_and_exports_plain_labels() {
+        let input="# Spaces\n## Home\n### Today\n- [Sign in](https://example.org/cb?code=fixture)\n- [News](https://example.org/news)";
+        let reader = Import::parse(input, false).unwrap();
+        assert_eq!(reader.skipped, 1);
+        let mut s = Session::default();
+        s.spaces[0].name = "<Home> & Work".into();
+        s.tabs[0].name = "<Saved>".into();
+        let saved = export(&s);
+        assert!(!saved.contains("<Home>") && !saved.contains("<Saved>"));
+        assert!(saved.contains("&lt;Saved&gt;"));
+    }
     #[test]
     fn parse_arc_like() {
         let p=Import::parse("# Arc Data Export\n## Home\n### Favorites\n- [News](https://news.test)\n### Pinned Tabs\n- Recipes\n  - [Pasta](https://food.test/(pasta))\n- [Ignore](javascript:alert(1))\n## Studio\n### Today\n- [Drawing](https://paint.test)",false).unwrap();

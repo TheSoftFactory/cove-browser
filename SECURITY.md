@@ -2,6 +2,12 @@
 
 Cove is a browser preview. The browser has not had an independent security audit. Treat builds as development software and keep a current browser available for sensitive activity.
 
+## What changed in 0.4.1
+
+The [security review](SECURITY-REVIEW.md) covers the native host, local controls, web content, routing, storage, imports, sync, add-ons, updates and build pipeline. Recognized sign-in callbacks stay in the current Space. Cove filters more nested sign-in links, hides recognized callback URLs in tooltips and blocks their one-click copying. The address editor still exposes the live URL. Filters cannot recognize every secret.
+
+Portable Boosts and page scripts skip common identity sites and login routes, then check document fields at injection time. Native Windows extensions have separate privileges. Device pairing rejects a shared folder containing or inside the local profile. Reconnecting no longer displays the supplied key. Disabling updates discards results from an in-progress check even after a quick reenable.
+
 ## What changed in 0.4.0
 
 Native popup windows use the opener’s WebKit configuration, WebView2 environment or related WebKitGTK view. A linked window never routes to a different profile. The engine owns same-origin checks, cookies, window handles and message delivery. Cove does not forward authentication messages or credentials through its controls. A popup has a native origin title, no browser command handler, no downloads and no nested popups. There is a two-second cooldown and a limit of three linked windows. Linked windows stay outside workspace, history and sync records. Sites, platform storage and the opener can still retain information. Treat any unexpected window with caution.

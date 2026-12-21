@@ -195,6 +195,11 @@ impl Session {
         self.profiles.iter().find(|p| p.id == id)
     }
     pub fn route(&self, raw: &str, source: &str, external: bool) -> (Destination, Id) {
+        // A sign-in return must not be redirected by an unrelated source or
+        // hostname rule, or the default Little Cove preference.
+        if crate::security::transient(raw) {
+            return (Destination::Current, self.current);
+        }
         if let Ok(u) = Url::parse(raw) {
             if let Some(rule) = self.rules.iter().find(|r| r.applies(&u, source)) {
                 if rule.target == Destination::Space {
@@ -262,6 +267,21 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn callbacks_stay_in_the_current_profile() {
+        let mut s = Session::default();
+        s.little = true;
+        s.rules.push(rule().prepare(&s).unwrap());
+        let original = s.current;
+        assert_eq!(
+            s.route("https://example.org/cb?code=fixture", "Popup", true),
+            (Destination::Current, original)
+        );
+        assert_eq!(
+            s.route("https://example.org/cb#access_token=fixture", "Cove", false),
+            (Destination::Current, original)
+        );
+    }
     fn rule() -> Rule {
         Rule {
             kind: "domain".into(),

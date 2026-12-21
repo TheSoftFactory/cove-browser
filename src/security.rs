@@ -73,22 +73,44 @@ pub fn transient(raw: &str) -> bool {
                     | "oauth_verifier"
                     | "nonce"
                     | "credential"
+                    | "accesskey"
+                    | "accesskeyid"
+                    | "authcode"
+                    | "authorization_code"
+                    | "client_assertion"
+                    | "idtoken"
+                    | "oauth_token"
+                    | "passcode"
+                    | "recovery_code"
+                    | "relaystate"
+                    | "resetcode"
+                    | "samlart"
+                    | "session_state"
+                    | "webauthn"
+                    | "x_goog_credential"
+                    | "x_goog_signature"
             ) || key.ends_with("_token")
                 || key.ends_with("_signature")
                 || key.ends_with("_secret")
         })
     }
-    if has_secret(raw) {
-        return true;
-    }
-    if raw.contains('%') {
-        for (k, v) in url::form_urlencoded::parse(raw.as_bytes()) {
-            if has_secret(&format!("{k}={v}")) || has_secret(&v) {
-                return true;
-            }
+    // Check nested redirect parameters without repeatedly reparsing URLs or
+    // walking an unbounded recursion tree. Never use decoded text to navigate.
+    let mut text = Cow::Borrowed(raw);
+    for _ in 0..3 {
+        if has_secret(&text) {
+            return true;
         }
+        if !text.contains('%') {
+            return false;
+        }
+        let decoded = percent_encoding::percent_decode_str(&text).decode_utf8_lossy();
+        if decoded == text {
+            return false;
+        }
+        text = Cow::Owned(decoded.into_owned());
     }
-    false
+    has_secret(&text) || text.contains("%25")
 }
 fn root(raw: &str) -> String {
     Url::parse(raw)
@@ -230,13 +252,26 @@ mod tests {
             "?X-Amz-Signature=data",
             "?SAMLResponse=x",
             "?auth_token=abc",
+            "?destination=https%253A%252F%252Fexample.org%252F%253Faccess_token%253Dtest",
+            "?nested=%25253fcode%25253dtest",
+            "#session_state=x",
+            "?RelayState=example",
+            "?idToken=test",
+            "?client_assertion=example",
+            "?X-Goog-Credential=example",
         ] {
             assert!(
                 transient(&format!("https://example.org/{query}")),
                 "{query}"
             );
         }
-        assert!(!transient("https://example.org/docs?topic=code#tokens"));
+        for link in [
+            "https://example.org/docs?topic=code#tokens",
+            "https://example.org/docs?a=100%25",
+            "https://example.org/docs?a=one%20two",
+        ] {
+            assert!(!transient(link));
+        }
     }
     #[test]
     fn disk_and_export_keep_callback_out_of_saved_tabs() {

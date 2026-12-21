@@ -1,6 +1,6 @@
 [package]
 name = "cove-browser"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Account-free native desktop browser with isolated workspaces"
 license = "MIT"
@@ -15,6 +15,7 @@ tao = "0.38"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+percent-encoding = "2"
 dirs = "6"
 tempfile = "3"
 fs2 = "0.4"

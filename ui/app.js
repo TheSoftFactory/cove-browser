@@ -76,7 +76,10 @@ const host = (u) => {
     return '';
   }
 };
-const title = (t) => t?.name || t?.title || host(t?.url) || 'Start Page';
+const protectedTab = (t) => t && data.protected.includes(t.id);
+const tooltipURL = (t) => (protectedTab(t) ? host(t.url) : t?.url);
+const title = (t) =>
+  t?.name || (protectedTab(t) ? host(t.url) : t?.title) || host(t?.url) || 'Start Page';
 function mark(t) {
   if (!t) return icon('cove');
   if (data.loading.includes(t.id)) return '<span class="spin"></span>';
@@ -161,7 +164,7 @@ function row(t) {
     '" draggable="true" title="' +
     x +
     '&#10;' +
-    esc(t.url) +
+    esc(tooltipURL(t)) +
     '"><button class="fill" data-a="select" data-id="' +
     t.id +
     '">' +
@@ -296,7 +299,7 @@ function update(next) {
   const domain = (u) => (u.startsWith('http:') ? 'HTTP · ' + host(u) : host(u));
   $('address').innerHTML =
     '<button data-a="address" class="fill" title="' +
-    esc(url || 'Search or enter URL') +
+    esc(tooltipURL(tab) || 'Search or enter URL') +
     '">' +
     icon(tab ? 'globe' : 'search') +
     '<span class="clip">' +
@@ -314,7 +317,7 @@ function update(next) {
     '" data-id="' +
     t.id +
     '" title="' +
-    esc(t.url) +
+    esc(tooltipURL(t)) +
     '">' +
     icon('globe') +
     '<span class="clip">' +
@@ -359,8 +362,14 @@ function update(next) {
     $('list').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
   }
 }
+let clockTimer, clockMinute;
 function clock() {
-  if (!s) return;
+  clearTimeout(clockTimer);
+  if (!s || $('home').hidden || document.hidden) return;
+  const minute = Math.floor(Date.now() / 60000) + '/' + s.clock24;
+  clockTimer = setTimeout(clock, 60020 - (Date.now() % 60000));
+  if (minute === clockMinute) return;
+  clockMinute = minute;
   const now = new Date();
   $('clock').textContent =
     (s.clock24 ? String(now.getHours()).padStart(2, '0') : now.getHours() % 12 || 12) +
@@ -379,6 +388,10 @@ function toast(t) {
   timer = setTimeout(() => ($('toast').hidden = true), 3600);
 }
 function copyURL(id) {
+  if (data.protected.includes(id)) {
+    toast('Sign-in link left off the clipboard. Select the address manually if you need it.');
+    return;
+  }
   let a = document.createElement('textarea');
   a.value = byId(id)?.url || '';
   document.body.append(a);
@@ -397,6 +410,7 @@ function dismiss() {
   $('shade').hidden = true;
   $('dialog').replaceChildren();
   $('home').hidden = !!tab;
+  clock();
   $('toolbar').hidden = !tab;
   send('overlay', { open: false });
 }
@@ -404,6 +418,7 @@ function show(type, html, cls = '') {
   $('menu').hidden = true;
   modal = type;
   $('home').hidden = false;
+  clock();
   $('toolbar').hidden = true;
   $('shade').hidden = false;
   $('dialog').className = cls;
@@ -1041,7 +1056,7 @@ document.addEventListener('auxclick', (e) => {
   const el = e.target.closest('[data-tab]');
   if (e.button === 1 && el) action('close', +el.dataset.tab);
 });
-setInterval(clock, 1000);
+document.addEventListener('visibilitychange', clock);
 let repaint;
 new ResizeObserver(() => {
   clearTimeout(repaint);

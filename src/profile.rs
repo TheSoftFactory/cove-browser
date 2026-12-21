@@ -124,6 +124,30 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+// Existing engine folders can predate private modes. They remain inside
+// the private profile. Check each component before passing a path to the OS.
+pub fn engine_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+        return Err(io::Error::other("Invalid browser data folder name"));
+    }
+    let dir = parent.join(name);
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if let Err(e) = builder.create(&dir) {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            return Err(e);
+        }
+    }
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("Browser data requires an ordinary folder"));
+    }
+    Ok(dir)
+}
 pub fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let info = path.symlink_metadata()?;
@@ -181,6 +205,12 @@ mod tests {
         let other = dir.path().join("other");
         symlink(&p, &other).unwrap();
         assert!(private_dir(&other).is_err());
+        let sites = engine_dir(&p, "sites").unwrap();
+        assert_eq!(sites.metadata().unwrap().permissions().mode() & 0o077, 0);
+        assert!(engine_dir(&sites, "../other").is_err());
+        symlink(&p, sites.join("linked")).unwrap();
+        assert!(engine_dir(&sites, "linked").is_err());
+        assert_eq!(engine_dir(&p, "sites").unwrap(), sites);
     }
     #[test]
     fn sanitize_old_session_before_backup() {

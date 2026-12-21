@@ -231,6 +231,9 @@ fn store(dir: &Path, pending: &Pending) -> Result<()> {
     Ok(())
 }
 fn clear(dir: &Path) {
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
     for f in ["signed.json", "image"] {
         let _ = fs::remove_file(dir.join(f));
     }
@@ -245,15 +248,22 @@ pub struct Updater {
     enabled: bool,
     available: bool,
     busy: bool,
+    canceled: bool,
     last: u64,
     status: String,
 }
 impl Updater {
     pub fn new(root: &Path) -> Self {
         let dir = root.join("updates");
-        let available = install_path().is_ok() && std::env::var_os("COVE_PROFILE").is_none();
-        let config = profile::read_limited(&dir.join("settings.json"), 512)
-            .ok()
+        let valid_dir = match dir.symlink_metadata() {
+            Ok(meta) => meta.is_dir(),
+            Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+        };
+        let available =
+            valid_dir && install_path().is_ok() && std::env::var_os("COVE_PROFILE").is_none();
+        let config = valid_dir
+            .then_some(())
+            .and_then(|_| profile::read_limited(&dir.join("settings.json"), 512).ok())
             .and_then(|v| serde_json::from_slice::<Settings>(&v).ok());
         let last = config.as_ref().map_or(0, |v| v.last);
         let enabled =
@@ -264,6 +274,7 @@ impl Updater {
             enabled,
             last,
             busy: false,
+            canceled: false,
             status: if enabled {
                 "Daily GitHub checks. Verified updates install at next launch."
             } else if available {
@@ -298,6 +309,8 @@ impl Updater {
             return Err(err);
         }
         if !enabled {
+            self.canceled = self.busy;
+            self.last = 0;
             clear(&self.dir);
             self.status = "Automatic updates are off.".into();
         } else {
@@ -313,6 +326,7 @@ impl Updater {
             return;
         }
         self.busy = true;
+        self.canceled = false;
         self.last = now();
         self.status = "Checking signed releases…".into();
         let _ = self.save();
@@ -324,7 +338,7 @@ impl Updater {
     }
     pub fn complete(&mut self, r: Response) -> Option<String> {
         self.busy = false;
-        if !self.enabled {
+        if self.canceled || !self.enabled {
             return None;
         }
         self.status = match r.0 {
@@ -343,7 +357,10 @@ impl Updater {
         None
     }
     pub fn startup(&mut self) -> bool {
-        if !self.enabled || !self.dir.join("signed.json").is_file() {
+        if !self.enabled
+            || !self.dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !self.dir.join("signed.json").is_file()
+        {
             return false;
         }
         let result = apply(&self.dir);
@@ -652,6 +669,19 @@ mod tests {
         assert_eq!(fs::read(&old).unwrap(), b"original");
     }
     #[test]
+    #[cfg(unix)]
+    fn cleanup_never_follows_an_update_directory_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let file = other.path().join("image");
+        fs::write(&file, b"fixture").unwrap();
+        let link = temp.path().join("updates");
+        std::os::unix::fs::symlink(other.path(), &link).unwrap();
+        clear(&link);
+        assert_eq!(fs::read(file).unwrap(), b"fixture");
+        assert!(!Updater::new(temp.path()).available);
+    }
+    #[test]
     fn disabling_discards_staged_and_in_flight_downloads() {
         let temp = tempfile::tempdir().unwrap();
         let mut updater = Updater::new(temp.path());
@@ -663,7 +693,9 @@ mod tests {
             version: "3.0.1".into(),
         };
         store(&updater.dir, &package()).unwrap();
+        updater.busy = true;
         updater.set(false).unwrap();
+        updater.set(true).unwrap();
         assert!(updater.complete(Response(Ok(Some(package())))).is_none());
         assert!(!updater.dir.join("signed.json").exists() && !updater.dir.join("image").exists());
     }

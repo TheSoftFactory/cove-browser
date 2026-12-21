@@ -4,9 +4,9 @@ on:
   schedule:
     - cron: '17 7 * * 2'
   push:
-    paths: ['Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
+    paths: ['tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
   pull_request:
-    paths: ['Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
+    paths: ['tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
 permissions:
   contents: read
 jobs:
@@ -17,5 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check test dependencies
+        run: npm audit --prefix tools/webauthn --ignore-scripts
       - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit --deny warnings

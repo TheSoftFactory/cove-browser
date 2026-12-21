@@ -24,12 +24,63 @@ pub struct Catalog {
     #[serde(skip)]
     boot: HashMap<Id, PathBuf>,
 }
+// Portable scripts and Boosts run with page privileges. Skip known identity
+// flows before handing any code to the renderer, then check the live document.
+fn sensitive_page(url: &url::Url) -> bool {
+    if security::transient(url.as_str()) {
+        return true;
+    }
+    if url.host_str().is_some_and(|host| {
+        matches!(
+            host.split('.').next(),
+            Some("login" | "accounts" | "signin" | "sso" | "auth")
+        )
+    }) {
+        return true;
+    }
+    let path = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
+    path.split('/').any(|part| {
+        matches!(
+            part.split('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
+            "login"
+                | "log-in"
+                | "signin"
+                | "sign-in"
+                | "sign_in"
+                | "signup"
+                | "sign-up"
+                | "auth"
+                | "oauth"
+                | "oauth2"
+                | "authorize"
+                | "webauthn"
+                | "sso"
+                | "passkey"
+                | "passkeys"
+                | "challenge"
+                | "mfa"
+                | "2fa"
+                | "forgot-password"
+                | "reset-password"
+        )
+    })
+}
+
+const AUTH_FIELDS: &str = "input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=webauthn i],input[autocomplete~=username i],input[autocomplete~=current-password i],input[autocomplete~=new-password i]";
+
 fn origin(pattern: &str) -> Result<String> {
     let base = pattern
         .strip_suffix("/*")
         .ok_or("Only exact origins ending in /* are supported")?;
     let u = url::Url::parse(base)?;
-    if web(base).is_none() || base.contains('*') || u.origin().ascii_serialization() != base {
+    if !security::may_navigate(base)
+        || base.contains('*')
+        || u.origin().ascii_serialization() != base
+    {
         return Err("Choose explicit web origins, such as https://example.org/*".into());
     }
     Ok(base.into())
@@ -252,7 +303,7 @@ impl Browser {
         else {
             return;
         };
-        if security::transient(url.as_str()) {
+        if sensitive_page(&url) {
             return;
         }
         let origin = url.origin().ascii_serialization();
@@ -268,7 +319,7 @@ impl Browser {
                 css.push('\n');
                 if run_scripts && !part.js.is_empty() {
                     let _ = view.evaluate_script(&format!(
-                        "(()=>{{if(location.href!=={}||document.querySelector('input[type=password]'))return;\n{}\n}})()",
+                        "(()=>{{if(location.href!=={}||document.querySelector('{AUTH_FIELDS}'))return;\n{}\n}})()",
                         json!(url.as_str()),
                         part.js
                     ));
@@ -286,7 +337,7 @@ impl Browser {
         if css.is_empty() && run_scripts {
             return;
         }
-        let _=view.evaluate_script(&format!(r#"(()=>{{if(location.href!=={}||document.querySelector('input[type=password]'))return;
+        let _=view.evaluate_script(&format!(r#"(()=>{{if(location.href!=={}||document.querySelector('{AUTH_FIELDS}'))return;
         document.querySelector('style[data-cove-user-style]')?.remove();
         const css={};if(css){{const el=document.createElement('style');el.dataset.coveUserStyle='';el.textContent=css;(document.head||document.documentElement).append(el)}}}})()"#,json!(url.as_str()),json!(css)));
     }
@@ -295,12 +346,28 @@ impl Browser {
 mod tests {
     use super::*;
     #[test]
+    fn avoid_identity_pages_and_callbacks() {
+        for page in [
+            "https://accounts.google.com/",
+            "https://example.org/a/SignIn.aspx",
+            "https://example.org/%6cogin",
+            "https://example.org/oauth2/v2.0/authorize",
+            "https://example.org/cb?code=test",
+        ] {
+            assert!(sensitive_page(&url::Url::parse(page).unwrap()));
+        }
+        assert!(!sensitive_page(
+            &url::Url::parse("https://example.org/docs/login-help").unwrap()
+        ));
+    }
+    #[test]
     fn manifest_restricts_origins_and_files() {
         assert!(origin("https://example.org/*").is_ok());
         for bad in [
             "<all_urls>",
             "https://*.example.org/*",
             "file:///*",
+            "http://example.org/*",
             "https://example.org/x/*",
         ] {
             assert!(origin(bad).is_err());

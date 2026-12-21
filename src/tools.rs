@@ -242,24 +242,17 @@ impl Browser {
                 else {
                     return Ok(());
                 };
-                if dir
-                    .canonicalize()?
-                    .starts_with(self.profile.dir.canonicalize()?)
-                {
-                    return Err("Choose a folder outside the Cove profile".into());
-                }
-                let mut relay = relay::Relay::connect(
-                    &self.profile.dir,
-                    dir,
-                    label(text),
-                    v["key"].as_str().unwrap_or_default(),
-                )?;
+                let supplied = v["key"].as_str().unwrap_or_default();
+                let mut relay =
+                    relay::Relay::connect(&self.profile.dir, dir, label(text), supplied)?;
                 relay.update(&self.session)?;
-                let key = relay.key();
+                let generated = supplied.trim().is_empty().then(|| relay.key());
                 self.relay = Some(relay);
                 self.render();
                 self.js("syncStatus", self.relay.as_ref().unwrap().status());
-                self.js("showKey", key);
+                if let Some(key) = generated {
+                    self.js("showKey", key);
+                }
                 return Ok(());
             }
             "disconnect" => {

@@ -232,7 +232,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             ),
         );
     let (html, verify) = security::Controls::new(&html).handler();
-    let mut ctx = WebContext::new(Some(profile.dir.join("controls")));
+    let mut ctx = WebContext::new(Some(profile::engine_dir(&profile.dir, "controls")?));
     // Only this bundled document owns the control channel. It cannot follow links or open windows.
     let shell = host.child(
         WebViewBuilder::new_with_web_context(&mut ctx)
@@ -281,6 +281,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     el.run(move |ev, target, control| {
         #[cfg(target_os = "macos")]
         let _keep = &_menu;
+        // Routing state changes on Cove messages and window lifetime events,
+        // not on pointer movement, repaint or idle wakeups.
+        let mut refresh_popups = matches!(
+            &ev,
+            Event::UserEvent(_)
+                | Event::WindowEvent {
+                    event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
+                    ..
+                }
+        );
         match ev {
             Event::LoopDestroyed => app.save(),
             Event::Opened { urls } => {
@@ -330,8 +340,18 @@ fn run() -> Result<(), Box<dyn Error>> {
                 event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
-                app.popups.resize(window_id);
-                app.layout()
+                if window_id == app.host.window.id() {
+                    app.layout();
+                } else {
+                    app.popups.resize(window_id);
+                    if let Some(p) = app.previews.values().find(|p| {
+                        p.window
+                            .as_ref()
+                            .is_some_and(|host| host.window.id() == window_id)
+                    }) {
+                        p.layout(&app.host, app.overlay, 0);
+                    }
+                }
             }
             Event::UserEvent(msg) => app.handle(msg),
             _ => {}
@@ -339,8 +359,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         if Instant::now() >= tick {
             tick = Instant::now() + Duration::from_millis(850);
             app.tick();
+            refresh_popups = true;
         }
-        app.service_popups(target);
+        if refresh_popups {
+            app.service_popups(target);
+        }
         *control = ControlFlow::WaitUntil(tick);
     })
 }
@@ -382,7 +405,14 @@ impl Browser {
             .filter(|(_, p)| p.loading.is_some())
             .map(|(id, _)| id)
             .collect();
-        self.js("update",json!({"s":&self.session,"id":id,"second":self.second,"back":can_back,"forward":can_fwd,"loading":loading,"mac":cfg!(target_os="macos"),"windows":cfg!(target_os="windows"),"addons":self.addons.list(),"paired":self.relay.is_some()}));
+        let protected: Vec<_> = self
+            .session
+            .tabs
+            .iter()
+            .filter(|t| security::transient(&t.url))
+            .map(|t| t.id)
+            .collect();
+        self.js("update",json!({"protected":protected,"s":&self.session,"id":id,"second":self.second,"back":can_back,"forward":can_fwd,"loading":loading,"mac":cfg!(target_os="macos"),"windows":cfg!(target_os="windows"),"addons":self.addons.list(),"paired":self.relay.is_some()}));
     }
     fn layout(&self) {
         let (w, h) = self.host.size();
@@ -416,13 +446,13 @@ impl Browser {
             let _ = p.view.set_visible(show);
         }
     }
-    fn build_page(&mut self, id: Id) -> wry::Result<()> {
+    fn build_page(&mut self, id: Id) -> Result<(), Box<dyn Error>> {
         let Some(tab) = self.session.tab(id) else {
             return Ok(());
         };
         let profile = self.session.profile_for(tab.space);
         let store = self.session.identity(profile).unwrap().store;
-        let ctx = preview::context(&mut self.sites, &self.profile, store, profile);
+        let ctx = preview::context(&mut self.sites, &self.profile, store, profile)?;
         self.serial -= 1;
         let source = self.serial;
         let builder = site_builder(
@@ -507,9 +537,12 @@ impl Browser {
         self.poll_tools();
         self.popups.tick(&self.proxy);
         if self.last_expire.elapsed().as_secs() >= 60 {
+            let before = self.session.tabs.len();
             self.session.expire(now(), self.second);
             self.last_expire = Instant::now();
-            self.sync();
+            if self.session.tabs.len() != before {
+                self.sync();
+            }
         }
         let mut change = std::mem::take(&mut self.titles_dirty);
         for id in [self.session.active(), self.second] {
@@ -668,8 +701,14 @@ impl Browser {
                     if !start {
                         self.record(id);
                     }
-                    self.render();
-                    self.save();
+                    if self.has(id) {
+                        self.render();
+                        self.save();
+                    } else {
+                        // Coalesce background loads. Foreground origins still
+                        // update immediately for every navigation.
+                        self.titles_dirty = true;
+                    }
                 }
             }
             Message::Popup(id, url) if self.has(id) && !self.overlay && !self.peeking() => {
@@ -683,10 +722,6 @@ impl Browser {
                         .and_then(|u| u.host_str().map(str::to_owned))
                         .unwrap_or_default();
                     let name = &self.session.identity(destination).unwrap().name;
-                    if security::transient(&url) {
-                        self.open(&url, "new");
-                        return;
-                    }
                     if rfd::MessageDialog::new().set_title("Switch profile for this popup?")
                         .set_description(format!("A site asked to open {host}. Your routing rule would open it with the {name} profile. Allow this switch?"))
                         .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{

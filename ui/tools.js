@@ -130,7 +130,7 @@ function extensionPanel() {
 }
 function syncPanel() {
   return data.paired
-    ? `<p>Publishing this device’s library every 15 seconds while Cove is open. Keep the pairing key private. You’ll need it after a restart.</p>
+    ? `<p>Publishing this device’s library every 15 seconds while Cove is open. Keep the pairing key private. It hides after 30 seconds or when you switch windows. You’ll need it after a restart.</p>
  ${group(ctl('syncNow', 'Refresh', 0, 'ok'), ctl('showKey', 'Show key'), ctl('disconnect', 'Disconnect'))}
  <div id="keyArea"></div><div id="peerList"></div>
  <p>Add a device’s links and Easels without removing local items. Changed Easels arrive as separate copies. Disconnecting leaves encrypted files in the folder.</p>`
@@ -156,13 +156,21 @@ function syncStatus(info) {
       )
       .join('') || '<div class="blank">Waiting for another device to publish its library.</div>');
 }
+let keyTimeout;
+function hidePairingKey() {
+  clearTimeout(keyTimeout);
+  $('keyArea')?.replaceChildren();
+}
+window.addEventListener('blur', hidePairingKey);
 function showKey(key) {
+  hidePairingKey();
   if (!$('keyArea')) return;
   $('keyArea').innerHTML = group(
     input('pairingKey', 'Private pairing key', key, 'readonly'),
     ctl('hideKey', 'Hide'),
   );
   $('pairingKey').select();
+  keyTimeout = setTimeout(hidePairingKey, 30000);
 }
 function toolRefresh(page) {
   if (page === 'boards' && (modal === 'easel' || (draft?.id && !s.boards.some((b) => b.id === draft.id))))
@@ -360,9 +368,10 @@ function toolAction(a, id) {
     }
     case 'pairDevices':
       send(a, { text: $('deviceName').value, key: $('deviceKey').value });
+      $('deviceKey').value = '';
       break;
     case 'hideKey':
-      $('keyArea').replaceChildren();
+      hidePairingKey();
       break;
     case 'mergePeer':
       send(a, { text: peers.peers[id].id });
@@ -432,7 +441,7 @@ function toolAction(a, id) {
       const y = Math.min(1650, Math.round($('paper').scrollTop) + 20 + (Math.floor(n / width) % 5) * 215);
       draft.cards.push({
         text: a === 'pinCard' ? title(tab) : '',
-        url: a === 'pinCard' ? tab.url : '',
+        url: a === 'pinCard' ? (protectedTab(tab) ? new URL(tab.url).origin + '/' : tab.url) : '',
         x,
         y,
         color: chosenInk,

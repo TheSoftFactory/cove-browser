@@ -1,10 +1,10 @@
-# Cove 0.4.0
+# Cove 0.4.1
 
-**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.0)
+**[Download the published 0.4.0 preview for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.0)
 
 This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
-Cove is an independent, MIT-licensed desktop browser inspired by Arc. No account, sign-in service or telemetry is required. This is an early release for testing and contributions. Keep an established, updated browser for sensitive work. Use test accounts to evaluate sign-in flows. See the [security review and limits](SECURITY.md).
+Cove is an independent, MIT-licensed desktop browser inspired by Arc. No account, sign-in service or telemetry is required. This is an early release for testing and contributions. Keep an established, updated browser for sensitive work. Use test accounts to evaluate sign-in flows. Read the [0.4.1 security review](SECURITY-REVIEW.md) and [sign-in limits](SECURITY.md).
 
 Rust owns the windows, tabs, rules, native webviews and local data. Each page uses WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux. The controls are bundled HTML, CSS and JavaScript in a separate local webview. The app has no Electron, Node runtime or local server.
 
@@ -71,7 +71,7 @@ Click **New rule**, choose a match and destination, then save. Try **Domain and 
 
 Rules run in the order displayed. Move exceptions above general rules. Choose an exact host to exclude subdomains. Prefix and contains checks are literal and case-sensitive. Domain comparisons check host boundaries. Use **Any URL** with a source label for a sender-specific rule. Supported targets are a Space, the current Space, Peek and Little Cove. Turn on the Little Cove fallback to catch unmatched external links.
 
-The command bar, ordinary new-tab links and incoming web links use the rules. Scripted popup windows and form targets stay in the opening profile. Editing the current page, following a regular in-page link, selecting an existing tab, restoring an archived tab and explicitly requesting a split or preview keep their selected destinations. Source labels are optional. The command bar uses `Cove` and routed new-tab links use `Popup`. Standard OS opens arrive without attribution. A launcher can label a link by supplying `--from=Mail` before the URL. Labels are routing hints anyone can supply.
+The command bar, ordinary new-tab links and incoming web links use the rules. Recognized sign-in callbacks stay in the current Space. Scripted popup windows and form targets stay in the opening profile. Editing the current page, following a regular in-page link, selecting an existing tab, restoring an archived tab and explicitly requesting a split or preview keep their selected destinations. Source labels are optional. The command bar uses `Cove` and routed new-tab links use `Popup`. Standard OS opens arrive without attribution. A launcher can label a link by supplying `--from=Mail` before the URL. Labels are routing hints anyone can supply.
 
 ```sh
 ./cove --from=Mail https://example.org/
@@ -101,7 +101,7 @@ Open a site and select the lightning bolt. Try **Warm paper**, use a CSS selecto
 
 Use **Extensions → Choose extension folder** and select `examples/reader` to try the included sample. In the Mac bundle it is under `Contents/Resources/examples/reader`. Review the site list, approve and reload [Example Domain](https://example.org/). A small paper caption should appear under the heading.
 
-The portable loader accepts a limited Manifest V3 format with local CSS and JavaScript, explicit origins such as `https://example.org/*`, and top-level content scripts run after load. No background workers, browser APIs, permissions, toolbar actions, broad match patterns, automatic updates or Chrome Web Store client. It copies up to 1 MiB per extension. Scripts run in the page's JavaScript environment. Reload pages after disabling or removing scripts. Only install trusted code.
+The portable loader accepts a limited Manifest V3 format with local CSS and JavaScript, explicit origins such as `https://example.org/*`, and top-level content scripts run after load. No background workers, browser APIs, permissions, toolbar actions, broad match patterns, automatic updates or Chrome Web Store client. It copies up to 1 MiB per extension. Scripts run in the page's JavaScript environment. Reload pages after disabling or removing scripts. Only install trusted code. Portable scripts and Boosts skip common login routes and check for sensitive form inputs when applying changes. Forms added later may still be visible to scripts.
 
 Windows also offers experimental WebView2 extension loading from a parent folder of unpacked extensions. Use a dedicated directory you control. The runtime may reject extensions and does not supply Chrome's toolbar. Restart Cove after enabling or disabling this option.
 
@@ -111,7 +111,7 @@ Windows also offers experimental WebView2 extension loading from a parent folder
 2. Share the folder between computers using a tool you control. Cove has no server, account, key recovery or file transport.
 3. On device B, type a different device name, enter the same key and choose the synced copy. Give the files time to arrive. Use **Refresh**, then **Add to library** beside a device to merge its items.
 
-Cove checks about every 15 seconds while connected. Each device publishes an encrypted snapshot of favorites, pinned addresses, open tab URLs, folder and Space labels, and saved Easels. It keeps its own file. The pairing key stays in memory for the current run. Reenter it on the next launch. Disconnect stops updates and leaves the encrypted copies intact.
+Cove checks about every 15 seconds while connected. Each device publishes an encrypted snapshot of favorites, pinned addresses, open tab URLs, folder and Space labels, and saved Easels. It keeps its own file. The pairing key stays in memory for the current run. Reenter it on the next launch. Select **Show key** to see it again. It hides after 30 seconds or when the window loses focus. Keep sync folders outside your profile and avoid syncing any folder that contains the profile. Disconnect stops updates and leaves the encrypted copies intact.
 
 Merging adds links to matching Space and folder names, skips repeated URLs within a folder and makes separate copies of changed Easels. It never mirrors deletions or changes existing profile assignments. Imported links remain dormant until opened. The limit is 16 MiB per snapshot and 20,000 links. Pair only trusted devices. Ordinary URL queries and private notes are included. Cove filters familiar sign-in parameters, but cannot recognize every sensitive link. Scripts, Boosts, site logins, history and archived tabs are excluded.
 
@@ -124,17 +124,17 @@ Choose **Private window** or press ⇧⌘P / Ctrl+Shift+P and enter an address. 
 
 ## Signing in
 
-Cove 0.4.0 preserves the opener relationship for scripted sign-in windows. Check the HTTPS origin in the native title bar before entering credentials. Do not enter credentials in a blank window or while the address is changing. The window closes when its opener is removed. Sites that need nested popups, downloads inside popups or cross-profile login can still fail.
+Cove preserves the opener relationship for scripted sign-in windows. Check the HTTPS origin in the native title bar before entering credentials. Do not enter credentials in a blank window or while the address is changing. The window closes when its opener is removed. Sites that need nested popups, downloads inside popups or cross-profile login can still fail.
 
 On macOS, **Cove → Passkey Access** shows whether this build has browser credential permission. This preview lacks Apple’s managed entitlement. Passkeys and hardware security keys are unavailable for general website use on this Mac build. Choose a different method provided by the site or keep a supported browser for that site. Other platforms still need device tests. See [sign-in coverage and limitations](SECURITY.md#sign-in-coverage).
 
 ## Updates
 
-If you use 0.2.x or earlier, install this version manually once. Official 0.3.0 installations can receive this update automatically. The official Apple silicon preview checks GitHub daily for signed releases and installs a verified package on the next launch. Use **Settings → Automatic preview updates** to disable checks or **Check now** to run one. GitHub receives your network address and app version. See [update verification and recovery](UPDATES.md) and [the sign-in test record](SECURITY.md#sign-in-coverage). Read the [measured CPU, memory and startup results](PERFORMANCE.md) for the 0.3.0 Apple silicon build.
+If you use 0.2.x or earlier, install this version manually once. Official installations from 0.3.0 onward can receive signed preview releases automatically. The official Apple silicon preview checks GitHub daily for signed releases and installs a verified package on the next launch. Use **Settings → Automatic preview updates** to disable checks or **Check now** to run one. GitHub receives your network address and app version. See [update verification and recovery](UPDATES.md) and [the sign-in test record](SECURITY.md#sign-in-coverage). Read the [measured CPU, memory and startup results](PERFORMANCE.md) for Apple silicon.
 
 ## Updating from 0.2.x
 
-Quit the previous version before opening 0.4.0. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
+Quit the previous version before opening 0.4.1. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
 
 ## Local data and limits
 

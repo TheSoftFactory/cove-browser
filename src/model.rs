@@ -67,6 +67,9 @@ pub fn resolve(input: &str, engine: &str) -> Result<String, &'static str> {
     if Url::parse(s).is_ok() || s.contains("://") || s.starts_with("file:") {
         return Err("Only HTTP and HTTPS addresses without embedded credentials are supported.");
     }
+    if crate::security::transient(s) {
+        return Err("This looks like sign-in data. Open a complete website address instead of searching for it.");
+    }
     let mut u = Url::parse(match engine {
         "Google" => "https://www.google.com/search",
         "Bing" => "https://www.bing.com/search",
@@ -440,6 +443,8 @@ mod tests {
             "file:///etc/hosts",
             "data:text/html,x",
             "https://a:b@host.com",
+            "?code=synthetic",
+            "id_token=synthetic",
         ] {
             assert!(resolve(u, "").is_err());
             assert!(web(u).is_none());

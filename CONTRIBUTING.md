@@ -3,6 +3,7 @@
 The folder containing Cargo.toml is the project root. Use stable Rust, the native dependencies listed in README.md, and a disposable profile. Node is optional for checking the source of the bundled controls. Shipping builds use no JavaScript build step.
 
 ```sh
+node --test tools/controls.test.mjs
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked

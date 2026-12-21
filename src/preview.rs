@@ -28,7 +28,7 @@ impl Incoming {
     }
     pub fn post(&self, dir: &Path) -> std::io::Result<()> {
         let path = dir.join("incoming");
-        if security::transient(&self.url) {
+        if security::transient(&self.url) || security::transient(&self.source) {
             return Err(std::io::Error::other(
                 "Open this sign-in link in the running browser to avoid writing it to disk.",
             ));
@@ -60,7 +60,9 @@ impl Incoming {
                 if item.metadata().is_ok_and(|m| m.len() < 40000) {
                     if let Ok(bytes) = profile::read_limited(&path, 40000) {
                         if let Ok(msg) = serde_json::from_slice::<Self>(&bytes) {
-                            if let Some(url) = web(&msg.url) {
+                            if let Some(url) = web(&msg.url).filter(|url| {
+                                !security::transient(url) && !security::transient(&msg.source)
+                            }) {
                                 items.push(Self {
                                     url,
                                     source: label(&msg.source),
@@ -80,10 +82,15 @@ pub fn context<'a>(
     profile: &Profile,
     store: [u8; 16],
     id: Id,
-) -> &'a mut WebContext {
-    map.entry(id).or_insert_with(|| {
-        let dir = profile.dir.join("sites").join(hex::encode(store));
-        WebContext::new(Some(dir))
+) -> std::io::Result<&'a mut WebContext> {
+    use std::collections::hash_map::Entry;
+    Ok(match map.entry(id) {
+        Entry::Occupied(e) => e.into_mut(),
+        Entry::Vacant(e) => {
+            let sites = crate::profile::engine_dir(&profile.dir, "sites")?;
+            let dir = crate::profile::engine_dir(&sites, &hex::encode(store))?;
+            e.insert(WebContext::new(Some(dir)))
+        }
     })
 }
 pub struct Preview {
@@ -215,7 +222,7 @@ impl Browser {
         let ctx = if let Some((ctx, _)) = &mut ephemeral {
             ctx
         } else {
-            context(&mut self.sites, &self.profile, store, profile)
+            context(&mut self.sites, &self.profile, store, profile)?
         };
         let view = host.child(
             site_builder(

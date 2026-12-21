@@ -3,6 +3,7 @@
 use super::*;
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -134,7 +135,7 @@ pub struct Relay {
     device: String,
     name: String,
     key: Zeroizing<[u8; 32]>,
-    previous: Vec<u8>,
+    previous: Option<[u8; 32]>,
     others: Vec<Bundle>,
     checked: Instant,
 }
@@ -154,7 +155,29 @@ fn open(key: &[u8; 32], bytes: &[u8]) -> Result<Bundle> {
     let raw = XChaCha20Poly1305::new(key.into())
         .decrypt(XNonce::from_slice(&bytes[..24]), &bytes[24..])
         .map_err(|_| "Cannot unlock this library")?;
-    let data: Bundle = serde_json::from_slice(&raw)?;
+    let raw = Zeroizing::new(raw);
+    let mut data: Bundle = serde_json::from_slice(&raw)?;
+    // Older peers may have saved sign-in URLs or plain HTTP links.
+    data.links.retain_mut(|link| {
+        if security::transient(&link.url) {
+            return false;
+        }
+        if let Some(url) = web(&link.url) {
+            link.url = url;
+        }
+        if security::transient(&link.title) {
+            link.title.clear();
+        }
+        true
+    });
+    for board in &mut data.boards {
+        security::clean_board(board);
+        for card in &mut board.cards {
+            if let Some(url) = web(&card.url) {
+                card.url = url;
+            }
+        }
+    }
     if !data.valid() {
         return Err("Invalid library".into());
     }
@@ -162,6 +185,11 @@ fn open(key: &[u8; 32], bytes: &[u8]) -> Result<Bundle> {
 }
 impl Relay {
     pub fn connect(local: &Path, dir: PathBuf, name: String, key: &str) -> Result<Self> {
+        let dir = dir.canonicalize()?;
+        let root = local.canonicalize()?;
+        if dir.starts_with(&root) || root.starts_with(&dir) {
+            return Err("Choose a folder outside the Cove profile".into());
+        }
         if name.is_empty() {
             return Err("Give this device a name".into());
         }
@@ -188,7 +216,7 @@ impl Relay {
             device,
             name,
             key: Zeroizing::new(key),
-            previous: vec![],
+            previous: None,
             others: vec![],
             checked: Instant::now(),
         };
@@ -221,16 +249,21 @@ impl Relay {
     pub fn update(&mut self, s: &Session) -> Result<()> {
         self.checked = Instant::now();
         let mut draft = Bundle::capture(&self.device, &self.name, s);
-        let bytes = serde_json::to_vec(&draft)?;
+        // Keep a change detector instead of another plaintext copy of the entire library.
+        let fingerprint: [u8; 32] = {
+            let bytes = Zeroizing::new(serde_json::to_vec(&draft)?);
+            Sha256::digest(bytes.as_slice()).into()
+        };
         let file = self.dir.join(format!("cove-{}.bin", self.device));
-        if bytes != self.previous || !file.exists() {
+        if Some(fingerprint) != self.previous || !file.exists() {
             draft.time = now();
-            let data = seal(&self.key, &serde_json::to_vec(&draft)?)?;
+            let bytes = Zeroizing::new(serde_json::to_vec(&draft)?);
+            let data = seal(&self.key, &bytes)?;
             if data.len() > MAX || !draft.valid() {
                 return Err("Library exceeds sync limits".into());
             }
             profile::atomic(&file, &data)?;
-            self.previous = bytes;
+            self.previous = Some(fingerprint);
         }
         self.scan(false)
     }
@@ -293,6 +326,17 @@ impl Relay {
 mod tests {
     use super::*;
     #[test]
+    fn pairing_keeps_the_profile_outside_the_shared_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("profile");
+        let child = local.join("shared");
+        fs::create_dir_all(&child).unwrap();
+        for path in [root.path(), &local, &child] {
+            assert!(Relay::connect(&local, path.to_owned(), "Test".into(), "").is_err());
+        }
+        assert!(!local.join("device").exists());
+    }
+    #[test]
     fn encrypted_rejects_wrong_key_and_damaged_file() {
         let key = random();
         let raw = serde_json::to_vec(&Bundle::capture("foo", "Test", &Session::default())).unwrap();
@@ -336,6 +380,23 @@ mod tests {
         assert!(second.validate());
     }
 
+    #[test]
+    fn received_library_filters_legacy_sign_in_links() {
+        let mut snapshot = Bundle::capture("test", "Peer", &Session::default());
+        snapshot.links[0].url = "https://example.org/?code=TEST_CALLBACK".into();
+        snapshot.links[1].url = "http://example.org/help".into();
+        let key = random();
+        let data = seal(&key, &serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let imported = open(&key, &data).unwrap();
+        assert!(!imported
+            .links
+            .iter()
+            .any(|l| l.url.contains("TEST_CALLBACK")));
+        assert!(imported
+            .links
+            .iter()
+            .any(|l| l.url == "https://example.org/help"));
+    }
     #[test]
     fn snapshots_exclude_transient_parameters() {
         let mut s = Session::default();

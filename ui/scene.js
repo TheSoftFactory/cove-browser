@@ -5,6 +5,8 @@ function paint() {
   const width = canvas.clientWidth,
     height = canvas.clientHeight;
   if (!width || !height) return;
+  if (canvas.dataset.painted === [width, height, scale].join('/')) return;
+  canvas.dataset.painted = [width, height, scale].join('/');
   canvas.width = width * scale;
   canvas.height = height * scale;
   const c = canvas.getContext('2d');
