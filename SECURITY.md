@@ -2,6 +2,10 @@
 
 Cove is a browser preview. The browser has not had an independent security audit. Treat builds as development software and keep a current browser available for sensitive activity.
 
+## What changed in 0.4.0
+
+Native popup windows use the opener’s WebKit configuration, WebView2 environment or related WebKitGTK view. A linked window never routes to a different profile. The engine owns same-origin checks, cookies, window handles and message delivery. Cove does not forward authentication messages or credentials through its controls. A popup has a native origin title, no browser command handler, no downloads and no nested popups. There is a two-second cooldown and a limit of three linked windows. Linked windows stay outside workspace, history and sync records. Sites, platform storage and the opener can still retain information. Treat any unexpected window with caution.
+
 ## What changed in 0.3.0
 
 The official Apple silicon build checks for signed preview updates. The verification key is pinned in the application. The updater rechecks the staged file on the next launch, refuses invalid or older packages and keeps an adjacent backup. The first install still requires trusting the distributor. See [update security, limitations and recovery](UPDATES.md).
@@ -10,7 +14,15 @@ The official Apple silicon build checks for signed preview updates. The verifica
 
 Local Mac tests use disposable profiles and synthetic data. Run `python3 tools/auth_smoke.py target/Cove.app/Contents/MacOS/cove` with the test build. The suite checks form submission, a second challenge form, separation of cookies across hostnames, cross-site redirect and callback handling, HttpOnly and SameSite behavior, persisted sessions, independent profiles, logout and absence of the synthetic marker in Cove session files. This does not exercise a real second factor.
 
-On Apple silicon, the public Google, Microsoft, GitHub and Apple pages returned their sign-in or account titles. One direct Google sign-in succeeded in a separate private-window test on the preceding build. Provider pages can change. Treat authenticated Microsoft, GitHub and Apple flows, passkeys, security keys, federated sign-in buttons and enterprise SSO as unverified. An opened popup can become a separate tab, so a site that requires a live opener relationship may fail. See [Google's embedded user-agent policy](https://developers.google.com/identity/protocols/oauth2/policies). Test with disposable accounts and keep another current browser available.
+On Apple silicon, the 0.4.0 popup suite exercised a direct window, an initially blank window, a named window receiving a form POST and an explicit `noopener` window. It verified cross-origin read blocking, callback cookies, `postMessage` delivery, closing, throttling, privacy and intentional separation. Run `python3 tools/popup_smoke.py target/Cove.app/Contents/MacOS/cove` to repeat it.
+
+One private Google sign-in completed manually in a development build of the linked window. This does not verify third-party “Sign in with Google” integrations. GitHub sign-in remains unresolved. Microsoft and Apple returned their public sign-in page titles only. Real MFA, enterprise SSO, cross-device sign-in and third-party provider coverage remain incomplete. See [Google’s OAuth rules](https://developers.google.com/identity/protocols/oauth2/policies).
+
+### Passkeys and security keys
+
+The browser relies on the engine and operating system to authenticate sites. The native Mac menu checks its actual code-signing entitlement before requesting access through AuthenticationServices. It cannot grant itself access. The release lacks [Apple’s managed browser entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential). A local registration attempt returned `NotAllowedError` before a prompt in the preceding preview. The 0.4.0 Mac build reports no available user-verifying platform authenticator. No physical key was tested. WebAuthn API presence alone does not establish working registration or sign-in.
+
+To test an approved build or a compatible platform, see the [local WebAuthn check](tools/webauthn/README.md). WebKit handles website challenges in a WKWebView as described in [Apple’s browser documentation](https://developer.apple.com/documentation/authenticationservices/passkey-use-in-web-browsers). Cove does not emulate credentials, change the relying party, or send a website’s challenges to another browser. Windows and Linux need native device verification. Track [WebKitGTK support](https://bugs.webkit.org/show_bug.cgi?id=205350) before relying on passkeys there.
 
 ## What changed in 0.2.1
 

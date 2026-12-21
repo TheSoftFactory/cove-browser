@@ -1,6 +1,6 @@
-# Cove 0.3.0
+# Cove 0.4.0
 
-**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.3.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.3.0)
+**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.0)
 
 This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
@@ -57,7 +57,7 @@ The Mac version was built and tested on Apple silicon. The x64 Windows GNU and L
 | Start page | ⇧⌘H | Ctrl+Shift+H |
 | Settings | ⌘, | Ctrl+, |
 
-Some webviews or pages may intercept shortcuts. Find uses the page engine's text search. Site logins that need popup relationships, file downloads, media playback and permission prompts vary by engine. New-window requests for web addresses become tabs. Cove denies permission requests handled by its native webview callback.
+Some webviews or pages may intercept shortcuts. Find uses the page engine's text search. Site logins that need popup relationships, file downloads, media playback and permission prompts vary by engine. Scripted windows and form targets use native related webviews so sign-in callbacks can reach their opener. Cove denies permission requests handled by its native webview callback.
 
 ## Workspace tools
 
@@ -71,13 +71,13 @@ Click **New rule**, choose a match and destination, then save. Try **Domain and 
 
 Rules run in the order displayed. Move exceptions above general rules. Choose an exact host to exclude subdomains. Prefix and contains checks are literal and case-sensitive. Domain comparisons check host boundaries. Use **Any URL** with a source label for a sender-specific rule. Supported targets are a Space, the current Space, Peek and Little Cove. Turn on the Little Cove fallback to catch unmatched external links.
 
-The command bar, web popups and incoming web links use the rules. Editing the current page, following a regular in-page link, selecting an existing tab, restoring an archived tab and explicitly requesting a split or preview keep their selected destinations. Source labels are optional. The command bar uses `Cove` and web popups use `Popup`. Standard OS opens arrive without attribution. A launcher can label a link by supplying `--from=Mail` before the URL. Labels are routing hints anyone can supply.
+The command bar, ordinary new-tab links and incoming web links use the rules. Scripted popup windows and form targets stay in the opening profile. Editing the current page, following a regular in-page link, selecting an existing tab, restoring an archived tab and explicitly requesting a split or preview keep their selected destinations. Source labels are optional. The command bar uses `Cove` and routed new-tab links use `Popup`. Standard OS opens arrive without attribution. A launcher can label a link by supplying `--from=Mail` before the URL. Labels are routing hints anyone can supply.
 
 ```sh
 ./cove --from=Mail https://example.org/
 ```
 
-Cove upgrades public HTTP addresses to HTTPS. Plain HTTP is limited to loopback for local development. Sites without HTTPS may no longer load. Page-initiated popups have a two-second cooldown. A routing rule that would move a website popup into a different login profile asks for confirmation. Recognized sign-in callbacks stay in the originating profile. An already open instance checks its local inbox roughly once a second. Incoming links wait while a dialog is open. To use the OS link handler, place the app in its permanent location first.
+Cove upgrades public HTTP addresses to HTTPS. Plain HTTP is limited to loopback for local development. Sites without HTTPS may no longer load. Page-initiated popups have a two-second cooldown. A routing rule that would move an ordinary new-tab link into a different login profile asks for confirmation. Recognized sign-in callbacks stay in the originating profile. An already open instance checks its local inbox roughly once a second. Incoming links wait while a dialog is open. To use the OS link handler, place the app in its permanent location first.
 
 - On macOS, open the bundle and choose Cove under **System Settings → Desktop & Dock → Default web browser** if desired.
 - On Linux, run `sh register-linux.sh` in the extracted folder, then choose Cove in your desktop settings. To unregister, change the default and remove the per-user `org.covebrowser.desktop` entry from the applications directory.
@@ -122,13 +122,19 @@ History starts disabled. Turn it on to keep the latest 1,500 distinct profile an
 Choose **Private window** or press ⇧⌘P / Ctrl+Shift+P and enter an address. The temporary window requests the engine's incognito mode, skips extensions and Boosts, and stays outside the session, history, download list and device sync. A popup opens another temporary window. Downloaded files remain on disk. Private browsing gives no anonymity from sites, networks or system logs. Use a current WebView2 runtime on Windows.
 
 
+## Signing in
+
+Cove 0.4.0 preserves the opener relationship for scripted sign-in windows. Check the HTTPS origin in the native title bar before entering credentials. Do not enter credentials in a blank window or while the address is changing. The window closes when its opener is removed. Sites that need nested popups, downloads inside popups or cross-profile login can still fail.
+
+On macOS, **Cove → Passkey Access** shows whether this build has browser credential permission. This preview lacks Apple’s managed entitlement. Passkeys and hardware security keys are unavailable for general website use on this Mac build. Choose a different method provided by the site or keep a supported browser for that site. Other platforms still need device tests. See [sign-in coverage and limitations](SECURITY.md#sign-in-coverage).
+
 ## Updates
 
-Install this version manually once. The official Apple silicon preview checks GitHub daily for signed releases and installs a verified package on the next launch. Use **Settings → Automatic preview updates** to disable checks or **Check now** to run one. GitHub receives your network address and app version. See [update verification and recovery](UPDATES.md) and [the sign-in test record](SECURITY.md#sign-in-coverage). Read the [measured CPU, memory and startup results](PERFORMANCE.md) for Apple silicon.
+If you use 0.2.x or earlier, install this version manually once. Official 0.3.0 installations can receive this update automatically. The official Apple silicon preview checks GitHub daily for signed releases and installs a verified package on the next launch. Use **Settings → Automatic preview updates** to disable checks or **Check now** to run one. GitHub receives your network address and app version. See [update verification and recovery](UPDATES.md) and [the sign-in test record](SECURITY.md#sign-in-coverage). Read the [measured CPU, memory and startup results](PERFORMANCE.md) for the 0.3.0 Apple silicon build.
 
 ## Updating from 0.2.x
 
-Quit the previous version before opening 0.3.0. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
+Quit the previous version before opening 0.4.0. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
 
 ## Local data and limits
 

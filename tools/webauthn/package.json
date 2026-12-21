@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "@simplewebauthn/browser": "13.3.0",
+    "@simplewebauthn/server": "13.3.3"
+  },
+  "name": "cove-webauthn-check",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

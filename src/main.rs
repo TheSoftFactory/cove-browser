@@ -2,6 +2,7 @@
 mod activity;
 mod addons;
 mod import;
+mod popups;
 mod preview;
 mod relay;
 mod security;
@@ -45,6 +46,9 @@ enum Message {
     Load(Id, bool),
     Page(Id, String),
     Popup(Id, String),
+    PopupLoad(u64, bool),
+    #[cfg(not(target_os = "windows"))]
+    PopupEnd(u64),
     Download(Id, String, bool),
     Private(String, Id),
 }
@@ -106,6 +110,7 @@ struct Page {
 }
 struct Browser {
     pages: HashMap<Id, Page>,
+    popups: popups::Pool,
     shell: WebView,
     previews: HashMap<Id, Preview>,
     serial: Id,
@@ -248,6 +253,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     )?;
     let mut app = Browser {
         pages: HashMap::new(),
+        popups: popups::Pool::default(),
         shell,
         previews: HashMap::new(),
         serial: u64::MAX,
@@ -292,6 +298,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } if window_id != app.host.window.id() => {
+                app.popups.destroy(window_id);
                 app.previews
                     .retain(|_, p| p.window.as_ref().is_none_or(|h| h.window.id() != window_id));
             }
@@ -314,9 +321,18 @@ fn run() -> Result<(), Box<dyn Error>> {
                 return;
             }
             Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Destroyed,
+                ..
+            } => app.popups.destroy(window_id),
+            Event::WindowEvent {
+                window_id,
                 event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
-            } => app.layout(),
+            } => {
+                app.popups.resize(window_id);
+                app.layout()
+            }
             Event::UserEvent(msg) => app.handle(msg),
             _ => {}
         }
@@ -324,6 +340,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             tick = Instant::now() + Duration::from_millis(850);
             app.tick();
         }
+        app.service_popups(target);
         *control = ControlFlow::WaitUntil(tick);
     })
 }
@@ -415,6 +432,7 @@ impl Browser {
             &tab.url,
             store,
             self.addons.native(profile),
+            self.popups.handler(&self.proxy, source, false),
         );
         let view = self.host.child(builder)?;
         if tab.zoom != 100 {
@@ -487,6 +505,7 @@ impl Browser {
             return;
         }
         self.poll_tools();
+        self.popups.tick(&self.proxy);
         if self.last_expire.elapsed().as_secs() >= 60 {
             self.session.expire(now(), self.second);
             self.last_expire = Instant::now();
@@ -558,6 +577,9 @@ impl Browser {
             }
             #[cfg(target_os = "macos")]
             Message::Key(k) => {
+                if self.popups.shortcut(&k) {
+                    return;
+                }
                 let little = self
                     .previews
                     .iter()
@@ -612,6 +634,9 @@ impl Browser {
                     Message::Preview(url, p.space, true)
                 });
             }
+            Message::PopupLoad(serial, loading) => self.popups.changed(serial, loading),
+            #[cfg(not(target_os = "windows"))]
+            Message::PopupEnd(serial) => self.popups.close(serial),
             Message::Update(response) => {
                 if let Some(note) = self.updater.complete(*response) {
                     self.info(note);
@@ -1083,6 +1108,7 @@ fn site_builder<'a>(
     url: &str,
     store: [u8; 16],
     native: Option<std::path::PathBuf>,
+    popup: impl Fn(String, wry::NewWindowFeatures) -> NewWindowResponse + 'static,
 ) -> WebViewBuilder<'a> {
     #[cfg(not(target_os = "windows"))]
     let _ = native;
@@ -1116,12 +1142,7 @@ fn site_builder<'a>(
         .with_clipboard(false)
         .with_navigation_handler(|url| security::may_navigate(&url))
         .with_permission_handler(|_| wry::PermissionResponse::Deny)
-        .with_new_window_req_handler(move |url, _| {
-            if let Some(url) = web(&url) {
-                let _ = a.send_event(Message::Popup(id, url));
-            }
-            NewWindowResponse::Deny
-        })
+        .with_new_window_req_handler(popup)
         .with_document_title_changed_handler(move |t| {
             let _ = b.send_event(Message::Title(id, label(&t)));
         })
@@ -1156,7 +1177,11 @@ fn site_builder<'a>(
         .with_initialization_script(script)
         .with_ipc_handler(move |r| {
             if let Some(k) = r.body().strip_prefix(&token).filter(|k| k.len() < 32768) {
-                let _ = e.send_event(Message::Page(id, k.to_owned()));
+                if let Some(url) = k.strip_prefix("link:").and_then(web) {
+                    let _ = a.send_event(Message::Popup(id, url));
+                } else {
+                    let _ = e.send_event(Message::Page(id, k.to_owned()));
+                }
             }
         });
     #[cfg(target_os = "windows")]

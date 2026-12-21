@@ -4,6 +4,10 @@ set -eu
 cd "$(dirname "$0")/.."
 # Keep contributor home directories out of Rust panic locations.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build/home"
+if [ -n "${COVE_PASSKEY_PROFILE:-}" ] && [ -z "${COVE_SIGN_IDENTITY:-}" ]; then
+    echo "Browser credential access requires a Developer ID identity and an authorized profile." >&2
+    exit 1
+fi
 cargo build --release --locked
 target="${CARGO_TARGET_DIR:-target}"
 stage="$(mktemp -d "$target/.package.XXXXXXXX")"
@@ -22,7 +26,19 @@ if [ -n "${COVE_SIGN_IDENTITY:-}" ]; then
         "Developer ID Application: "*) ;;
         *) echo 'Expected a Developer ID Application identity.' >&2; exit 1 ;;
     esac
-    codesign --force --timestamp --options runtime --sign "$COVE_SIGN_IDENTITY" "$app"
+    if [ -n "${COVE_PASSKEY_PROFILE:-}" ]; then
+        security cms -D -i "$COVE_PASSKEY_PROFILE" -o "$stage/profile.plist"
+        python3 packaging/passkey_profile.py "$stage/profile.plist" "$COVE_SIGN_IDENTITY" "$stage/entitlements.plist"
+        cp "$COVE_PASSKEY_PROFILE" "$app/Contents/embedded.provisionprofile"
+        codesign --force --timestamp --options runtime --entitlements "$stage/entitlements.plist" --sign "$COVE_SIGN_IDENTITY" "$app"
+        codesign -d --entitlements - "$app" > "$stage/signed.plist"
+        python3 packaging/passkey_profile.py "$stage/profile.plist" "$COVE_SIGN_IDENTITY" "$stage/entitlements.plist" "$stage/signed.plist"
+        unlink "$stage/profile.plist"
+        unlink "$stage/entitlements.plist"
+        unlink "$stage/signed.plist"
+    else
+        codesign --force --timestamp --options runtime --sign "$COVE_SIGN_IDENTITY" "$app"
+    fi
     codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application: '
 else
     codesign --force --options runtime --sign - "$app"

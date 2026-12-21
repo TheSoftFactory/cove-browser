@@ -11,3 +11,8 @@
 /busy
 /device
 *.bin
+
+/tools/webauthn/node_modules/
+*.provisionprofile
+*.mobileprovision
+__pycache__/

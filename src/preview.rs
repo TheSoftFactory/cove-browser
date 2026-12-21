@@ -229,6 +229,7 @@ impl Browser {
                 } else {
                     self.addons.native(profile)
                 },
+                self.popups.handler(&self.proxy, id, private),
             )
             .with_incognito(private),
         )?;
