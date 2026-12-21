@@ -2,6 +2,7 @@ use super::*;
 
 impl Browser {
     pub fn poll_tools(&mut self) {
+        self.updater.check(&self.proxy, false);
         self.incoming.extend(Incoming::drain(&self.profile.dir));
         if !self.overlay {
             for msg in std::mem::take(&mut self.incoming) {
@@ -29,6 +30,16 @@ impl Browser {
         let profile = self.session.profile_for(cur);
         let mut refresh = "traffic";
         match op {
+            "updater" | "updatesToggle" | "checkUpdate" => {
+                if op == "updatesToggle" {
+                    self.updater.set(v["enabled"] == true)?;
+                }
+                if op == "checkUpdate" || op == "updatesToggle" {
+                    self.updater.check(&self.proxy, true);
+                }
+                self.js("updateStatus", self.updater.state());
+                return Ok(());
+            }
             "toggleHistory" | "clearHistory" | "clearSiteData" | "showHistory" => {
                 return self.log_action(op, profile)
             }

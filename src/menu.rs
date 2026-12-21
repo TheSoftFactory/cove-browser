@@ -15,6 +15,7 @@ pub fn install(proxy: EventLoopProxy<Message>) -> muda::Result<Menu> {
         true,
         &[
             &P::about(None, None),
+            &MenuItem::with_id("updates", "Check for Updates…", true, None),
             &shortcut("settings", "Settings…", cmd, Comma),
             &P::separator(),
             &P::hide(None),

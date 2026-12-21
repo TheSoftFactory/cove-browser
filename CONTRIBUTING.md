@@ -29,7 +29,13 @@ GitHub Actions repeats the history and metadata checks on pushes and pull reques
 3. For profile changes, set a harmless cookie on a test site. Check another profile, a private window, a restored session and shared Favorites. For sync changes, verify two fresh directories, a wrong key, a damaged file and a repeated merge.
 4. Describe the OS and runtime actually exercised. Include steps, expected results and any limitations. Keep profiles, raw proprietary assets, third-party binaries and secrets out of source commits.
 
+## Local browser checks
+
+With a built Mac bundle, run `python3 tools/auth_smoke.py target/Cove.app/Contents/MacOS/cove` for the loopback sign-in suite or `python3 tools/benchmark.py target/Cove.app/Contents/MacOS/cove` for the performance scenarios. Each opens temporary browser windows. Keep other WebKit clients idle during the benchmark.
+
 ## Release checklist
+
+Review [update signing and release procedures](UPDATES.md).
 
 Run the native build matrix on macOS, Windows and Linux. Use actual target systems to test HTTP and HTTPS association, download and file pickers, login redirects, temporary windows, extensions and restart. Verify the Mac signature and Linux dynamic dependencies. Verify the Windows runtime and loader on a clean machine. Review third-party notices and dependency licenses for each release. Publish checksums and changes alongside the artifacts. Use a distribution signing identity and macOS notarization for a public release when available.
 

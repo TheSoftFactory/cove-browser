@@ -1,6 +1,6 @@
-# Cove 0.2.1
+# Cove 0.3.0
 
-**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.2.1/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.2.1)
+**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.3.0/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.3.0)
 
 This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
@@ -122,9 +122,13 @@ History starts disabled. Turn it on to keep the latest 1,500 distinct profile an
 Choose **Private window** or press ⇧⌘P / Ctrl+Shift+P and enter an address. The temporary window requests the engine's incognito mode, skips extensions and Boosts, and stays outside the session, history, download list and device sync. A popup opens another temporary window. Downloaded files remain on disk. Private browsing gives no anonymity from sites, networks or system logs. Use a current WebView2 runtime on Windows.
 
 
-## Updating from 0.2.0
+## Updates
 
-Quit the previous version before opening 0.2.1. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
+Install this version manually once. The official Apple silicon preview checks GitHub daily for signed releases and installs a verified package on the next launch. Use **Settings → Automatic preview updates** to disable checks or **Check now** to run one. GitHub receives your network address and app version. See [update verification and recovery](UPDATES.md) and [the sign-in test record](SECURITY.md#sign-in-coverage). Read the [measured CPU, memory and startup results](PERFORMANCE.md) for Apple silicon.
+
+## Updating from 0.2.x
+
+Quit the previous version before opening 0.3.0. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
 
 ## Local data and limits
 
@@ -132,9 +136,9 @@ The profile folder is `~/Library/Application Support/CoveBrowser2` on macOS, `%L
 
 Cove writes a temporary file and replaces the saved session. On launch it saves the previous valid file as `previous.json`. To recover, quit Cove, back up both files, then copy the good backup over `session.json`. Only one process may use a given session at once. The optional `COVE_PROFILE` environment variable changes Cove's session directory.
 
-Cove 0.2 uses a separate directory from 0.1. To carry over your links, export them from 0.1 and import the Markdown file into 0.2. Website sign-ins do not transfer. A Space imported from Arc uses the active profile until reassigned.
+Cove 0.2 and 0.3 use a separate directory from 0.1. To carry over your links, export them from 0.1 and import the Markdown file into 0.3. Website sign-ins do not transfer. A Space imported from Arc uses the active profile until reassigned.
 
-**Release limits.** Cove has no automatic application updater, password vault, dedicated phishing protection service or independent security audit. Site compatibility, media, camera and microphone access, popup authentication, downloads and keyboard handling depend on the engine. Keep your system engine current. This project is independent of The Browser Company. See [security and data handling](SECURITY.md) and [contribution checks](CONTRIBUTING.md).
+**Release limits.** Cove has no password vault, dedicated phishing protection service or independent security audit. Site compatibility, media, camera and microphone access, popup authentication, downloads and keyboard handling depend on the engine. Keep your system engine current. This project is independent of The Browser Company. See [security and data handling](SECURITY.md) and [contribution checks](CONTRIBUTING.md).
 
 ## Build and change it
 
@@ -157,6 +161,7 @@ For a Mac app bundle, run `sh packaging/macos.sh`. This builds `target/Cove.app`
 | --- | --- |
 | Tab rules and default sites | `src/model.rs` |
 | Browser lifecycle, webviews and events | `src/main.rs` |
+| Update checks and installation | `src/updates.rs`, `packaging/` |
 | Menus on macOS | `src/menu.rs` |
 | Import, export and session files | `src/import.rs`, `src/profile.rs` |
 | Sidebar, commands, themes and artwork | `ui/app.js`, `ui/style.css`, `ui/scene.js` |

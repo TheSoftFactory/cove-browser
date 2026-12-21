@@ -628,12 +628,24 @@ function preferences() {
       '<label>24-hour clock<input id="clock24" type="checkbox" ' +
       (s.clock24 ? 'checked' : '') +
       '></label>' +
+      '<div id="updates"></div>' +
       '<div class="bar"><button class="minor" data-a="editSpace">Space theme</button><button class="minor" data-a="import">Import links</button><button class="minor" data-a="export">Export links</button><button class="ok right" data-a="dismiss">Done</button></div>' +
-      '<p style="margin:0">Cove 0.2 · Profile &nbsp;' +
+      '<p style="margin:0">Profile &nbsp;' +
       esc(identityName()) +
       '<br>Shift-click to Peek. Add Alt or Option for Split View. Type &gt; in a new tab for commands.</p>',
     'form',
   );
+  send('updater');
+}
+function updateStatus(u) {
+  const panel = $('updates');
+  if (!panel || modal !== 'settings') return;
+  panel.innerHTML =
+    '<label>Automatic preview updates<input type="checkbox" id="autoUpdate" ' +
+    (u.enabled ? 'checked ' : '') + (u.available ? '' : 'disabled') + '></label>' +
+    '<div class="bar"><p class="fill">Cove ' + esc(u.version) + ' · ' + esc(u.status) +
+    '</p><button class="minor" data-a="checkUpdate" ' +
+    (u.enabled && !u.busy ? '' : 'disabled') + '>Check now</button></div>';
 }
 function confirmAction(op, name, description, button) {
   show('confirm', header(name) + '<p>' + esc(description) + '</p>' + buttons(button, op), 'form');
@@ -825,6 +837,11 @@ function action(a, id = 0, anchor = null) {
         'This removes all archived links. The backup from your last launch is unchanged.',
         'Clear',
       );
+    case 'updates':
+      preferences();
+      return send('checkUpdate');
+    case 'checkUpdate':
+      return send('checkUpdate');
     case 'settings':
       return preferences();
     case 'close':
@@ -952,6 +969,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('change', (e) => {
+  if (modal === 'settings' && e.target.id === 'autoUpdate')
+    return send('updatesToggle', { enabled: e.target.checked });
   if (modal === 'settings')
     send('preferences', { text: $('engine').value, value: +$('hours').value, clock: $('clock24').checked });
 });

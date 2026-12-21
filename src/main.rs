@@ -6,6 +6,7 @@ mod preview;
 mod relay;
 mod security;
 mod tools;
+mod updates;
 mod workspace;
 use preview::{Incoming, Preview};
 use std::fs;
@@ -35,6 +36,7 @@ use wry::{
 #[derive(Debug)]
 enum Message {
     Ui(Value),
+    Update(Box<updates::Response>),
     Preview(String, Id, bool),
     Bar(Id, String),
     #[cfg(target_os = "macos")]
@@ -116,6 +118,7 @@ struct Browser {
     host: Host,
     proxy: Proxy,
     profile: Profile,
+    updater: updates::Updater,
     session: Session,
     pending: Option<import::Import>,
     second: Id,
@@ -168,6 +171,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         Err(e) => return Err(e.into()),
     };
+    let mut updater = updates::Updater::new(&profile.dir);
+    let executable = std::env::current_exe()?;
+    if updater.startup() {
+        drop(profile);
+        std::process::Command::new(executable)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+            .map_err(|_| {
+                "Updated Cove could not start. The previous version is next to the application."
+            })?;
+        return Ok(());
+    }
     session.expire(now(), 0);
     let activity = activity::Activity::load(&dir)?;
     let addons = addons::Catalog::load(&dir)?;
@@ -245,6 +260,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         host,
         proxy,
         profile,
+        updater,
         session,
         pending: None,
         second: 0,
@@ -596,6 +612,12 @@ impl Browser {
                     Message::Preview(url, p.space, true)
                 });
             }
+            Message::Update(response) => {
+                if let Some(note) = self.updater.complete(*response) {
+                    self.info(note);
+                }
+                self.js("updateStatus", self.updater.state());
+            }
             Message::Ui(v) => {
                 if let Err(e) = self.command(v) {
                     self.info(e.to_string());
@@ -797,6 +819,8 @@ impl Browser {
         match op {
             "ready" => {
                 self.ready = true;
+                // Open launch URLs when the controls are ready, without waiting for the inbox timer.
+                self.poll_tools();
             }
             "drag" => {
                 let _ = self.host.window.drag_window();

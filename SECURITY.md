@@ -1,6 +1,16 @@
 # Security and data handling
 
-Cove is a browser preview. No independent audit or signed update service is in place. Treat builds as development software and keep a current browser available for sensitive activity.
+Cove is a browser preview. The browser has not had an independent security audit. Treat builds as development software and keep a current browser available for sensitive activity.
+
+## What changed in 0.3.0
+
+The official Apple silicon build checks for signed preview updates. The verification key is pinned in the application. The updater rechecks the staged file on the next launch, refuses invalid or older packages and keeps an adjacent backup. The first install still requires trusting the distributor. See [update security, limitations and recovery](UPDATES.md).
+
+## Sign-in coverage
+
+Local Mac tests use disposable profiles and synthetic data. Run `python3 tools/auth_smoke.py target/Cove.app/Contents/MacOS/cove` with the test build. The suite checks form submission, a second challenge form, separation of cookies across hostnames, cross-site redirect and callback handling, HttpOnly and SameSite behavior, persisted sessions, independent profiles, logout and absence of the synthetic marker in Cove session files. This does not exercise a real second factor.
+
+On Apple silicon, the public Google, Microsoft, GitHub and Apple pages returned their sign-in or account titles. One direct Google sign-in succeeded in a separate private-window test on the preceding build. Provider pages can change. Treat authenticated Microsoft, GitHub and Apple flows, passkeys, security keys, federated sign-in buttons and enterprise SSO as unverified. An opened popup can become a separate tab, so a site that requires a live opener relationship may fail. See [Google's embedded user-agent policy](https://developers.google.com/identity/protocols/oauth2/policies). Test with disposable accounts and keep another current browser available.
 
 ## What changed in 0.2.1
 
