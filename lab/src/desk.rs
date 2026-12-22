@@ -131,6 +131,8 @@ impl Desk {
                         | "back"
                         | "forward"
                         | "split"
+                        | "keepPeek"
+                        | "keepSplit"
                         | "sleep"
                         | "package"
                         | "zoom"

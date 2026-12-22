@@ -58,3 +58,29 @@ chrome.tabs.onRemoved.fn(5,{isWindowClosing:true});
 await wait(140);
 assert.deepEqual([...sent.at(-1).closed],[4]);
 console.log('Window snapshots, permissions, privacy, navigation and discard checks passed');
+
+// A preview stays transient until the active originating tab explicitly
+// requests promotion. Another window must not promote or unsplit it.
+const preview={id:13,windowId:7,url:'https://example.org/preview',active:true,splitViewId:77};
+chrome.tabs.query=async()=>[tabs[0]];
+chrome.tabs.create=async options=>{
+    assert.equal(options.splitWithTabId,3);
+    tabs.push(preview);
+    return preview;
+};
+chrome.tabs.unsplit=ops.unsplit;
+send({op:'launch',win:7,mode:'peek',url:preview.url});
+await wait(150);
+const stateOfPreview=()=>sent.at(-1).tabs.find(t=>t.id===preview.id);
+assert.equal(stateOfPreview().peek,true);
+assert.equal(stateOfPreview().url,'');
+send({op:'keepPeek',win:20,live:preview.id});
+await wait(120);
+assert.equal(stateOfPreview().peek,true);
+assert(!actions.some(a=>a[0]==='unsplit'));
+send({op:'keepPeek',win:7,live:preview.id});
+await wait(150);
+assert.equal(stateOfPreview().peek,false);
+assert.equal(stateOfPreview().url,preview.url);
+assert.deepEqual(actions.at(-1),['unsplit',77]);
+console.log('Peek promotion and originating-window checks passed');

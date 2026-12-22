@@ -48,8 +48,8 @@ plutil -replace CFBundleIdentifier -string org.covebrowser.chromiumlab3 "$app/In
 plutil -replace CFBundleName -string 'Cove Lab' "$app/Info.plist"
 plutil -replace CFBundleDisplayName -string 'Cove Lab' "$app/Info.plist"
 plutil -replace CFBundleExecutable -string cove-lab "$app/Info.plist"
-plutil -replace CFBundleShortVersionString -string 0.3.0 "$app/Info.plist"
-plutil -replace CFBundleVersion -string 1 "$app/Info.plist"
+plutil -replace CFBundleShortVersionString -string 0.3.1 "$app/Info.plist"
+plutil -replace CFBundleVersion -string 2 "$app/Info.plist"
 sign_cove --options runtime "$bundle"
 codesign --verify --deep --strict "$bundle"
 test ! -e "$out/Cove Lab.app" || { echo 'Choose a new output directory' >&2; exit 1; }

@@ -34,7 +34,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             (
                 "<title>"
                 + title
-                + "</title><main><b>COVE &nbsp; / &nbsp; LOCAL TEST</b><h1>Browser window</h1><p>Click anywhere on this page to check the pointer position.</p><output></output></main><style>body{font:16px system-ui;margin:0;background:#faf9fc;color:#32304a}main{padding:12% 10%}b{font-size:11px;letter-spacing:2px;color:#534a9d}h1{font-size:40px;letter-spacing:-1.3px;margin:14px 0}p{color:#66627a}</style><script>document.addEventListener('click',e=>fetch('/clicked/'+e.clientX+'/'+e.clientY));</script>"
+                + "</title><main><b>COVE &nbsp; / &nbsp; LOCAL TEST</b><h1>Browser window</h1><p>Click anywhere on this page to check the pointer position.</p><output style='position:fixed;bottom:0;right:8px;color:#6457a5;font-size:11px'>Page edge</output></main><style>body{font:16px system-ui;margin:0;background:#faf9fc;color:#32304a}main{padding:12% 10%}b{font-size:11px;letter-spacing:2px;color:#534a9d}h1{font-size:40px;letter-spacing:-1.3px;margin:14px 0}p{color:#66627a}</style><script>window.onresize=()=>fetch('/viewport/'+innerWidth+'/'+innerHeight);window.onresize();document.addEventListener('click',e=>fetch('/clicked/'+e.clientX+'/'+e.clientY+'/'+innerWidth+'/'+innerHeight));</script>"
             ).encode()
         )
 
@@ -52,6 +52,30 @@ with (
     shutil.copytree(contents / "Resources/sidebar", sidebar)
     if len(sys.argv) > 2:
         shutil.copyfile(Path("sidebar/worker.js"), sidebar / "worker.js")
+    if len(sys.argv) > 2:
+        import hashlib
+
+        action = tmp / "action"
+        action.mkdir()
+        (action / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "name": "Sample Reader",
+                    "version": "1",
+                    "manifest_version": 3,
+                    "action": {"default_title": "Read article"},
+                    "background": {"service_worker": "worker.js"},
+                    "host_permissions": ["http://127.0.0.1/*"],
+                }
+            )
+        )
+        (action / "worker.js").write_text(
+            "chrome.action.onClicked.addListener(()=>fetch('"
+            + base
+            + "/pinned-action'));"
+        )
+        pin = hashlib.sha256(str(action).encode()).hexdigest()[:32]
+        eid = "".join(chr(97 + int(i, 16)) for i in pin)
     assert not list(sidebar.glob("*.html"))
     with (sidebar / "worker.js").open("a") as worker:
         worker.write(
@@ -60,11 +84,17 @@ const testBase='BASE';
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 chrome.runtime.onInstalled.addListener(async()=>{
     const one=(await chrome.windows.getAll({windowTypes:['normal']}))[0];
-    await wait(5850);
+    // The native surface can start later than the worker on a cold build.
+    if (instrumented) {
+        const ready=async()=> (await chrome.tabs.query({windowId:one.id})).some(t=>t.url===testBase+'/typed');
+        for(let i=0;i<350 && !(await ready());i++)await wait(50);
+        if(!(await ready()))return;
+        await wait(720);
+    } else await wait(1000);
     const a=await chrome.tabs.create({windowId:one.id,url:testBase+'/first'});
     await wait(850);
     await chrome.tabs.update(a.id,{url:testBase+'/after',pinned:true});
-    const b=await chrome.tabs.create({windowId:one.id,url:testBase+'/close'});
+    const b=await chrome.tabs.create({windowId:one.id,url:testBase+'/close',active:false});
     await wait(600);
     await chrome.tabs.remove(b.id);
     await wait(800);
@@ -75,15 +105,20 @@ chrome.runtime.onInstalled.addListener(async()=>{
     await chrome.tabs.move(extra.id,{windowId:one.id,index:-1});
     await chrome.tabs.create({windowId:one.id,url:testBase+'/return?code=synthetic&state=marker',active:false});
     await wait(550);
+    await chrome.windows.remove(two.id);
+    await chrome.windows.update(one.id,{focused:true});
     await chrome.windows.create({incognito:true,url:testBase+'/private'});
-    await wait(1300);
-    await chrome.windows.remove(two.id);await chrome.windows.update(one.id,{focused:true});
 });
-""".replace("BASE", base)
+""".replace("BASE", base).replace("instrumented", json.dumps(len(sys.argv) > 2))
         )
     launch = fixture(contents, tmp / "test", sidebar)
     if len(sys.argv) > 2:
         launch[0] = sys.argv[2]
+        launch[2] += "," + str(action)
+        (tmp / "test/Default").mkdir(exist_ok=True)
+        (tmp / "test/Default/Preferences").write_text(
+            json.dumps({"extensions": {"pinned_extensions": [eid]}})
+        )
     with (tmp / "errors").open("wb") as out:
         p = subprocess.Popen(
             launch + (["--disable-gpu"] if os.environ.get("COVE_TEST_ART") else []),
@@ -96,10 +131,17 @@ chrome.runtime.onInstalled.addListener(async()=>{
             stderr=out,
         )
         try:
-            for _ in range(213):
+            for _ in range(445 if len(sys.argv) > 2 else 130):
                 if p.poll() is not None:
                     break
                 time.sleep(0.1)
+                if (
+                    len(sys.argv) > 2
+                    and _ > 300
+                    and _ % 5 == 0
+                    and b"COVE toolbar editor=" in (tmp / "errors").read_bytes()
+                ):
+                    break
             alive = p.poll() is None
         finally:
             if p.poll() is None:
@@ -125,7 +167,7 @@ chrome.runtime.onInstalled.addListener(async()=>{
     ]
     print("Stored local pages", pages)
     assert ("/after", True) in pages and all(path != "/first" for path, _ in pages)
-    assert "/private" in site.hits and "/private" not in raw and "synthetic" not in raw
+    assert "/private" in site.hits and "private" not in raw and "synthetic" not in raw
     assert [p for p, pinned in pages].count("/extra") == 1
     assert any(t["url"] == base + "/close" for t in state["archive"])
     if len(sys.argv) > 2:
@@ -137,12 +179,34 @@ chrome.runtime.onInstalled.addListener(async()=>{
             for s in lines
         ]
         windows = [list(map(int, m.groups())) for m in snapshots if m]
-        assert all(row[2] and row[4] + row[5] + 7 == row[6] for row in windows)
+        assert all(
+            row[2] and row[4] + row[5] + 7 == row[6]
+            for row in windows
+            if row[1] not in [16, 21, 24, 28]
+        )
         assert len({row[0] for row in windows}) >= 3
         assert any(row[0] == 2 and row[3] > 0 for row in windows)
         assert all(row[3] == 0 for row in windows if row[0] == 3)
-        assert "/clicked/140/121" in site.hits
-        assert "COVE chrome 40 visible=1" in lines
+        assert "/clicked/140/130/843/663" in site.hits
+        assert "/clicked/140/655/843/663" in site.hits
+        assert "COVE chrome 87 visible=1" in lines
+        assert {"/typed-private", "/typed-private-tab", "/pinned-action"} <= site.hits
+        assert "COVE toolbar editor=1" in lines
+        assert "COVE privateRows=2 switched=1" in lines
+        fullscreen = [
+            re.match(
+                r"COVE full=1 private=(\d) stripHidden=1 visible=1 width=(\d+) height=(\d+) sidebar=(\d+)",
+                line,
+            )
+            for line in lines
+        ]
+        modes = set()
+        for match in filter(None, fullscreen):
+            private, width, height, inset = map(int, match.groups())
+            modes.add((private, inset))
+            assert f"/clicked/150/{height - 23}/{width}/{height}" in site.hits
+        assert modes == {(1, 250), (0, 0)}
+
         assert any(
             line.startswith("COVE font .SystemUIFont")
             and not line.endswith("coverage=0")

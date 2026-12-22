@@ -32,7 +32,7 @@ impl Panel {
         self.win != 0 && self.here()["home"] == true
     }
     fn modal(&self) -> bool {
-        self.win != 0 && (self.page != "tabs" || self.form.is_some() || self.confirm.is_some())
+        self.form.is_some() || (self.win != 0 && (self.page != "tabs" || self.confirm.is_some()))
     }
     fn link(&self, t: &Value) -> &Value {
         self.live()
@@ -331,27 +331,18 @@ impl Ui<'_, '_> {
                 self.glyph("reload", go("reload", 4))
                     .opacity(if p.home() { 0.4 } else { 1. }),
             );
-        let url = name(&here["url"]);
-        let site = if p.home() || !regular || name(&here["site"]).is_empty() {
-            "Search or enter URL".into()
+        let (origin, full) = p.address();
+        let url = full.as_str();
+        let site = if origin.is_empty() {
+            "Search or enter URL".to_string()
         } else {
-            url::Url::parse(url)
-                .map(|u| {
-                    let origin = u.origin().ascii_serialization();
-                    if let Some(host) = origin.strip_prefix("https://") {
-                        host.into()
-                    } else {
-                        origin
-                    }
-                })
-                .unwrap_or_else(|_| clean(name(&here["site"])))
+            origin
+                .strip_prefix("https://")
+                .unwrap_or(&origin)
+                .to_owned()
         };
         let address = self
-            .control(if regular {
-                nav("address", url)
-            } else {
-                json!({"op":"menu","id":2})
-            })
+            .control(nav("address", url))
             .flex_none()
             .w_full()
             .h(px(37.))
@@ -429,7 +420,7 @@ impl Ui<'_, '_> {
                     .children(if regular {
                         self.tabs(p)
                     } else {
-                        self.screens(p)
+                        self.local_rows(p)
                     }),
             )
             .when(regular, |s| {
@@ -552,6 +543,14 @@ impl Ui<'_, '_> {
                     )
                     .child(address),
             )
+            .when(p.width == 0, |s| {
+                s.child(
+                    div().absolute().left(px(80.)).top(px(4.)).child(
+                        self.glyph("side", json!({"op":"menu","id":11}))
+                            .bg(rgba(0xffffff65)),
+                    ),
+                )
+            })
             .when(p.s()["hint"] == true, |s| {
                 s.child(
                     div()
@@ -601,76 +600,6 @@ impl Ui<'_, '_> {
                     .text_size(px(16.))
                     .child(icon("cove-light", 24.))
                     .child("Cove"),
-            )
-            .into_any_element()
-    }
-    fn page_actions(&self, p: &Panel) -> AnyElement {
-        let here = p.here();
-        let link = p.tab(num(&here["local"]));
-        let zoom = num(&link["zoom"]).max(30);
-        let action = |key, title: &'static str, op| {
-            self.control(op)
-                .gap(px(6.))
-                .px(px(8.))
-                .h(px(25.))
-                .child(icon(key, 14.))
-                .child(title)
-        };
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .child(
-                div()
-                    .h(px(p.footer as f32))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(MUTED))
-                    .flex()
-                    .items_center()
-                    .pr(px(8.))
-                    .overflow_hidden()
-                    .when(!link.is_null(), |s| {
-                        s.child(action(
-                            "pin",
-                            if link["pin"].is_string() {
-                                "Unpin"
-                            } else {
-                                "Pin"
-                            },
-                            json!({"op":"pin","id":here["local"]}),
-                        ))
-                    })
-                    .child(action(
-                        "split",
-                        if here["split"] == true {
-                            "End split"
-                        } else {
-                            "Split view"
-                        },
-                        browser("split", here),
-                    ))
-                    .when(p.frame[2] - p.width > 570, |s| {
-                        s.child(action("little", "Peek", nav("peek", "")))
-                            .child(action("tools", "Extensions", page("extensions")))
-                    })
-                    .child(div().flex_1())
-                    .when(!link.is_null(), |s| {
-                        s.child(self.glyph(
-                            "minus",
-                            json!({"op":"zoom","id":here["local"],"value":zoom.saturating_sub(10)}),
-                        ))
-                        .child(self.b(
-                            format!("{zoom}%"),
-                            json!({"op":"zoom","id":here["local"],"value":100}),
-                        ))
-                        .child(self.glyph(
-                            "plus",
-                            json!({"op":"zoom","id":here["local"],"value":zoom+10}),
-                        ))
-                    }),
             )
             .into_any_element()
     }
@@ -873,10 +802,19 @@ impl Render for Panel {
             .text_color(rgb(INK))
             .text_size(px(13.5))
             .when(self.width > 0, |s| s.child(ui.sidebar(self)))
-            .when(mode > 0, |s| s.child(ui.start(self)))
-            .when(mode == 0 && self.footer > 20 && self.win != 0, |s| {
-                s.child(ui.page_actions(self))
+            .when(mode > 0 && self.win != 0, |s| s.child(ui.start(self)))
+            .when(mode > 0 && self.win == 0, |s| {
+                s.child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .my(px(7.))
+                        .mr(px(7.))
+                        .bg(rgb(0xe8e6f4))
+                        .rounded(px(16.)),
+                )
             })
+            .when(mode == 0, |s| s.child(ui.toolbar(self)))
             .when(!self.notice.is_empty() && mode != 2, |s| {
                 s.child(
                     div()

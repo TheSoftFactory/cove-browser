@@ -26,6 +26,8 @@ mod bridge {
         fn panel_key(id: u32, text: &str, mods: u32) -> bool;
         fn take_panel_damage(id: u32) -> bool;
         fn take_menu_action(id: u32) -> u32;
+        fn toolbar_state(id: u32, json: &str);
+        fn take_toolbar_action(id: u32) -> String;
         fn rendered_tabs(id: u32) -> usize;
     }
 }

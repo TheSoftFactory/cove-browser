@@ -40,6 +40,7 @@ fn input(form: &Form, n: usize) -> String {
 }
 impl Panel {
     fn go(&mut self, to: &str) {
+        self.stop_drawing();
         self.form = None;
         self.confirm = None;
         self.secret.clear();
@@ -66,7 +67,11 @@ impl Panel {
             }
             "navigate" if input(&f, 0).is_empty() => {
                 self.go("tabs");
-                self.send(browser("new", self.here()));
+                if self.window_only() {
+                    crate::menu(self.id, 1)
+                } else {
+                    self.send(browser("new", self.here()))
+                }
                 return;
             }
             _ => {}
@@ -87,6 +92,21 @@ impl Panel {
                 other => self.go(other),
             },
             "menu" => crate::menu(self.id, id as u32),
+            "toolbar" => {
+                self.toolbar_action = Some(m);
+                self.go("tabs")
+            }
+            "navigate" if self.window_only() => self.local_visit(&m),
+            "navigate"
+                if m["mode"] == "address"
+                    && self.here()["local"].is_null()
+                    && (self.here()["peek"] == true
+                        || list(&self.data["windows"])
+                            .iter()
+                            .any(|w| w["id"] == self.win && w["type"] == "popup")) =>
+            {
+                self.local_visit(&m)
+            }
             "ask" => self.confirm = Some((text.into(), m["next"].clone())),
             "cancel" => {
                 if self
@@ -113,6 +133,7 @@ impl Panel {
                     fields,
                     selected: true,
                     cursor: None,
+                    anchor: None,
                     choice: 0,
                     prompt: name(&m["title"]).into(),
                     active: 0,
@@ -126,6 +147,7 @@ impl Panel {
                 {
                     f.active = id as usize;
                     f.cursor = None;
+                    f.anchor = None;
                     f.selected = true
                 }
             }
@@ -153,16 +175,39 @@ impl Panel {
                     .find(|b| b["id"] == id)
                     .cloned()
                     .unwrap_or_else(|| json!({"id":0,"title":"Untitled","cards":[],"strokes":[]}));
+                self.sketch = Sketch::load(&mut self.board);
                 self.go("canvas")
+            }
+            "captureTab" => {
+                let url = name(&self.here()["url"]);
+                if crate::model::web(url).is_some() && !crate::security::transient(url) {
+                    self.act(
+                        json!({"op":"card","id":1000,"text":label(self.here()),"url":url}),
+                        cx,
+                    )
+                } else {
+                    self.notice = "Open a website to add a link.".into()
+                }
+            }
+            "pencil" => self.sketch.pencil = !self.sketch.pencil,
+            "penColor" => {
+                self.sketch.ink = id as usize % 6;
+                self.sketch.pencil = true;
+            }
+            "undoLine" => self.sketch.undo(),
+            "cardColor" => {
+                if let Some(card) = self.board["cards"].get_mut(id as usize) {
+                    card["color"] = json!((num(&card["color"]) + 1) % 6);
+                }
             }
             "card" => {
                 if let Some(cards) = self.board["cards"].as_array_mut() {
                     let i = cards.len() as i32;
-                    let card = json!({"x":50+(i%4)*510,"y":50+((i/4)%6)*290,"color":i%6,"text":text,"url":m["url"]});
+                    let card = json!({"x":25+(i%2)*260,"y":25+((i/2)%7)*230,"color":i%6,"text":text,"url":m["url"]});
                     if let Some(old) = cards.get_mut(id as usize) {
                         old["text"] = json!(text);
                         old["url"] = m["url"].clone()
-                    } else {
+                    } else if cards.len() < 150 {
                         cards.push(card)
                     }
                 }
@@ -175,7 +220,9 @@ impl Panel {
                 }
             }
             "saveBoard" => {
-                self.send(json!({"op":"saveBoard","id":self.board["id"],"board":self.board}));
+                let mut draft = self.board.clone();
+                draft["strokes"] = json!(*self.sketch.lines);
+                self.send(json!({"op":"saveBoard","id":self.board["id"],"board":draft}));
                 self.go("boards")
             }
             "select" | "navigate" | "restore" | "reset" | "space" | "close" | "remove"
@@ -223,7 +270,18 @@ impl Panel {
             self.repaint(cx);
             return false;
         }
-        if self.win == 0 {
+        if self.window_only() && self.form.is_none() {
+            if mods == 1 && matches!(k, "l" | "t") {
+                self.act(
+                    if k == "l" {
+                        nav("address", &self.address().1)
+                    } else {
+                        nav("new", "")
+                    },
+                    cx,
+                );
+                return true;
+            }
             return false;
         }
         if k == "\u{1b}" {
@@ -232,6 +290,8 @@ impl Panel {
             } else if self.page != "tabs" {
                 self.go("tabs");
                 self.repaint(cx)
+            } else if self.here()["peek"] == true {
+                self.act(browser("close", self.here()), cx)
             } else {
                 return false;
             }
@@ -269,7 +329,15 @@ impl Panel {
             let current = f.choice % n;
             if k == "\r" {
                 if let Some(c) = choices.into_iter().nth(current) {
-                    self.act(c.3, cx)
+                    let mut action = c.3;
+                    if mods & 2 != 0 && !self.window_only() {
+                        if action["op"] == "submit" && !input(f, 0).is_empty() {
+                            action = json!({"op":"navigate","text":input(f,0),"mode":"split"});
+                        } else if action["op"] == "select" {
+                            action["op"] = json!("split");
+                        }
+                    }
+                    self.act(action, cx)
                 }
             } else if let Some(f) = self.form.as_mut() {
                 f.choice = (current + if k == "\u{f700}" { n - 1 } else { 1 }) % n;
@@ -285,15 +353,17 @@ impl Panel {
                 f.active = (f.active + if mods & 2 != 0 { size - 1 } else { 1 }) % size;
                 f.selected = true;
                 f.cursor = None;
+                f.anchor = None;
             } else if mods & 1 != 0 && !matches!(k, "\u{f702}" | "\u{f703}") {
                 if k == "a" {
-                    f.selected = true
+                    f.selected = true;
+                    f.anchor = None;
+                    f.cursor = None
                 } else if matches!(k, "c" | "x") && f.msg["op"] != "pairDevices" {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                        f.fields[f.active].1.clone(),
+                        f.fields[f.active].1[f.selection()].to_string(),
                     ));
-                    if k == "x" {
-                        f.selected = true;
+                    if k == "x" && !f.selection().is_empty() {
                         f.edit("", 32)
                     }
                 } else {
@@ -321,7 +391,7 @@ impl Panel {
         }
         let live = self.here();
         let action = match (k, mods & 2 != 0) {
-            ("l", false) => nav("address", name(&live["url"])),
+            ("l", false) => nav("address", &self.address().1),
             ("t", false) => nav("new", ""),
             ("t", true) => json!({"op":"restore","id":0}),
             ("d", false) if num(&live["local"]) > 0 => json!({"op":"pin","id":live["local"]}),
@@ -436,26 +506,6 @@ impl Ui<'_, '_> {
         let cur = num(&s["current"]);
         let here = p.here();
         let id = p.selected;
-        if p.win == 0 {
-            v.push(self.title("WINDOW CONTROLS"));
-            v.push(
-                self.note("Private and unlinked windows keep their tabs outside the workspace."),
-            );
-            for (key, caption) in [
-                (1, "＋   New tab"),
-                (2, "Edit address"),
-                (9, "Previous tab"),
-                (10, "Next tab"),
-                (5, "Back"),
-                (6, "Forward"),
-                (4, "Reload"),
-                (7, "Find on page"),
-                (3, "Close tab"),
-            ] {
-                v.push(self.item(caption, json!({"op":"menu","id":key})))
-            }
-            return v;
-        }
         if let Some((title, msg)) = &p.confirm {
             v.push(self.title("CONFIRM"));
             v.push(self.note(title.clone()));
@@ -844,54 +894,7 @@ impl Ui<'_, '_> {
                     ]))
                 }
             }
-            "canvas" => {
-                v.push(self.item(
-                    format!("{}   ✎", name(&p.board["title"])),
-                    field(
-                        "Easel name",
-                        name(&p.board["title"]),
-                        command("renameBoard"),
-                    ),
-                ));
-                v.push(self.item(
-                    "＋   Add card",
-                    form(
-                        "New card",
-                        json!([["Note", ""], ["Optional URL", ""]]),
-                        json!({"op":"card","id":1000}),
-                    ),
-                ));
-                for (idx, c) in list(&p.board["cards"]).iter().enumerate() {
-                    v.push(
-                        div()
-                            .flex_none()
-                            .rounded(px(8.))
-                            .p_2()
-                            .bg(rgb(THEMES[num(&c["color"]) as usize % 6].0))
-                            .child(self.note(name(&c["text"])))
-                            .into_any_element(),
-                    );
-                    let mut row = vec![
-                        self.b(
-                            "Edit",
-                            form(
-                                "Edit card",
-                                json!([["Note", c["text"]], ["Optional URL", c["url"]]]),
-                                json!({"op":"card","id":idx}),
-                            ),
-                        ),
-                        self.b("Remove", json!({"op":"removeCard","id":idx})),
-                    ];
-                    if !name(&c["url"]).is_empty() {
-                        row.push(self.b("Open", json!({"op":"navigate","text":c["url"]})))
-                    }
-                    v.push(self.group(row));
-                }
-                v.push(self.group(vec![
-                    self.main("Save Easel", command("saveBoard")),
-                    self.b("Cancel", page("boards")),
-                ]));
-            }
+            "canvas" => return self.easel(p),
             "prefs" => {
                 let pref = |engine: &Value, hours: &Value| json!({"op":"preferences","text":engine,"value":hours,"clock":s["clock24"]});
                 v.push(self.title("SEARCH ENGINE"));
@@ -919,9 +922,29 @@ impl Ui<'_, '_> {
                         pref(&s["engine"], &json!(hours)),
                     ));
                 }
-                v.push(self.note("Cove Lab 0.3 · Manual updates only"));
+                v.push(self.note(concat!(
+                    "Cove Lab ",
+                    env!("CARGO_PKG_VERSION"),
+                    " · Manual updates only"
+                )));
             }
             "extensions" => {
+                if !list(&p.browser["actions"]).is_empty() {
+                    v.push(self.title("PINNED ACTIONS"));
+                    for (i, t) in list(&p.browser["actions"]).iter().enumerate() {
+                        let title = name(t)
+                            .lines()
+                            .map(clean)
+                            .filter(|line| !line.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        v.push(self.item(title, pinned_action(i, t)));
+                    }
+                }
+                if p.browser["extensions"] == true {
+                    v.push(self.item("All extensions and pin settings", native("extensions")));
+                }
+                v.push(self.title("EXTENSION LIBRARY"));
                 v.push(self.item("Manage extensions", browser("extensions", here)));
                 v.push(self.item("Browse the Chrome Web Store", browser("store", here)));
                 if !name(&here["listing"]).is_empty() {
@@ -980,6 +1003,8 @@ impl Ui<'_, '_> {
 }
 
 include!("shell.rs");
+include!("toolbar.rs");
 include!("palette.rs");
 include!("routing.rs");
 include!("drag.rs");
+include!("easel.rs");

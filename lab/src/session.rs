@@ -70,6 +70,11 @@ impl Desk {
             .iter()
             .find(|w| w["focused"] == true)
             .map(|w| number(&w["id"]));
+        let previous_pins: HashMap<Id, bool> = self
+            .live
+            .iter()
+            .map(|t| (number(&t["id"]), t["pinned"] == true))
+            .collect();
         let mut activate = None;
         let cur = self.session.current;
         let fallback = if self.session.profile_for(cur) == 0 {
@@ -140,7 +145,12 @@ impl Desk {
                     t.title = title;
                     changed = true
                 }
-                if t.pin.is_some() != (live["pinned"] == true) {
+                // A snapshot can already be in flight when a drag requests a
+                // pin. Only a browser-side change can override the new folder.
+                let pin_changed = previous_pins
+                    .get(&key)
+                    .is_none_or(|previous| *previous != pin);
+                if pin_changed && t.pin.is_some() != (live["pinned"] == true) {
                     let target = if t.space == 0 {
                         fallback.unwrap_or(cur)
                     } else {
@@ -178,9 +188,10 @@ impl Desk {
                     let mut cmd = m.clone();
                     cmd["op"] = json!("launch");
                     cmd["win"] = json!(self.selected_window);
-                    let editing = self.live.iter().find(|t| {
-                        t["win"] == self.selected_window && t["active"] == true && t["home"] == true
-                    });
+                    let editing = self
+                        .live
+                        .iter()
+                        .find(|t| t["win"] == self.selected_window && t["active"] == true);
                     cmd["live"] = json!(self.live_for(id).or_else(|| if m["mode"] == "address" {
                         editing.map(|t| number(&t["id"]))
                     } else {
@@ -324,6 +335,22 @@ mod tests {
         desk.reconcile(vec![], windows(), &[json!(111)]);
         assert!(desk.session.tab(a).unwrap().pin.is_some());
         assert!(desk.session.validate());
+    }
+    #[test]
+    fn pending_pin_snapshot_keeps_the_drop_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = Desk::open(dir.path().join("desk")).unwrap();
+        let mut page = tab(20, 1, "https://example.org/tab");
+        desk.reconcile(vec![page.clone()], windows(), &[]);
+        let local = desk.links[&20];
+        let space = desk.session.current;
+        let folder = desk.session.space(space).unwrap().folders[0].id;
+        desk.command(json!({"op":"place","id":local,"space":space,"value":folder,"pin":true}))
+            .unwrap();
+        desk.reconcile(vec![page.clone()], windows(), &[]);
+        page["pinned"] = json!(true);
+        desk.reconcile(vec![page], windows(), &[]);
+        assert_eq!(desk.session.tab(local).unwrap().folder, folder);
     }
     #[test]
     fn editing_the_address_only_updates_the_originating_window() {

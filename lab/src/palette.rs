@@ -5,6 +5,14 @@ impl Panel {
         let query = input(f, 0).to_lowercase();
         let mut out = vec![];
         let here = self.here();
+        if self.window_only() {
+            let title = if query.is_empty() {
+                "New tab".to_owned()
+            } else {
+                format!("Open or search for “{}”", clean(&input(f, 0)))
+            };
+            return vec![Choice("search", title, "Return".into(), command("submit"))];
+        }
         if !query.starts_with('>') {
             out.push(if query.is_empty() {
                 Choice(
@@ -46,6 +54,10 @@ impl Panel {
         }
         for (key, word, next) in [
             ("tools", "Workspace tools", page("tools")),
+            ("little", "Little Cove", nav("little", "")),
+            ("open", "Peek", nav("peek", "")),
+            ("tools", "Extensions", page("extensions")),
+            ("boost", "Boosts", page("boosts")),
             ("home", "Manage Spaces", page("spaces")),
             ("archive", "Archive", page("archive")),
             ("lock", "New private window", browser("private", here)),
@@ -106,11 +118,26 @@ impl Ui<'_, '_> {
     }
 }
 impl Form {
+    fn selection(&self) -> std::ops::Range<usize> {
+        let len = self.fields[self.active].1.len();
+        if self.selected {
+            return 0..len;
+        }
+        let pos = self.cursor.unwrap_or(len);
+        let start = self.anchor.unwrap_or(pos);
+        start.min(pos)..start.max(pos)
+    }
     fn editing_text(&self, i: usize) -> String {
         let mut value = self.fields[i].1.clone();
         if self.active == i && !self.selected {
             let cursor = self.cursor.unwrap_or(value.len());
-            value.insert(cursor, '▏');
+            let selection = self.selection();
+            if selection.is_empty() {
+                value.insert(cursor, '▏');
+            } else {
+                value.insert(selection.end, '▏');
+                value.insert(selection.start, '▕');
+            }
             if self.msg["op"] == "navigate" {
                 let start = value[..cursor]
                     .char_indices()
@@ -123,6 +150,10 @@ impl Form {
         value
     }
     fn edit(&mut self, k: &str, mods: u32) {
+        if self.fields.len() <= self.active {
+            return;
+        }
+        let range = self.selection();
         let Some((_, value)) = self.fields.get_mut(self.active) else {
             return;
         };
@@ -135,27 +166,43 @@ impl Form {
             .chars()
             .next()
             .map_or(pos, |ch| pos + ch.len_utf8());
-        let start = if self.selected { 0 } else { pos };
-        let end = if self.selected { value.len() } else { pos };
+        let start = range.start;
+        let end = range.end;
         let mut keep = start;
         if mods != 32 && matches!(k, "\u{f702}" | "\u{f703}") {
-            keep = if k == "\u{f702}" {
-                if self.selected || mods & 1 != 0 {
-                    0
+            let left = k == "\u{f702}";
+            let extend = mods & 2 != 0;
+            let destination = if mods & 1 != 0 {
+                if left { 0 } else { value.len() }
+            } else if !extend && start != end {
+                if left { start } else { end }
+            } else if mods & 4 != 0 {
+                let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+                if left {
+                    let begin = value[..pos].trim_end_matches(|c: char| !word(c));
+                    begin.trim_end_matches(word).len()
                 } else {
-                    prev
+                    let end = value[pos..].trim_start_matches(|c: char| !word(c));
+                    value.len() - end.trim_start_matches(word).len()
                 }
-            } else if self.selected || mods & 1 != 0 {
-                value.len()
+            } else if left {
+                prev
             } else {
                 next
             };
+            self.anchor = extend.then_some(self.anchor.unwrap_or(pos));
+            self.cursor = Some(destination);
+            self.selected = false;
+            self.choice = 0;
+            return;
         } else if mods != 32 && matches!(k, "\u{7f}" | "\u{8}" | "\u{f728}") {
-            if k == "\u{f728}" {
-                value.replace_range(start..end.max(next), "")
+            if start != end {
+                value.replace_range(start..end, "");
+            } else if k == "\u{f728}" {
+                value.replace_range(pos..next, "");
             } else {
-                keep = start.min(prev);
-                value.replace_range(keep..end, "")
+                keep = prev;
+                value.replace_range(prev..pos, "");
             }
         } else if mods == 32
             || (!k.is_empty()
@@ -173,5 +220,26 @@ impl Form {
         self.choice = 0;
         self.selected = false;
         self.cursor = Some(keep);
+        self.anchor = None;
+    }
+}
+
+#[cfg(test)]
+mod editing_tests {
+    use super::*;
+    #[test]
+    fn selection_replaces_unicode_and_option_skips_words() {
+        let mut f = Form {
+            fields: vec![("URL".into(), "example.net/海".into())],
+            ..Default::default()
+        };
+        f.edit("\u{f702}", 2);
+        assert_eq!(&f.fields[0].1[f.selection()], "海");
+        f.edit("sailing", 32);
+        assert_eq!(&f.fields[0].1, "example.net/sailing");
+        f.edit("\u{f702}", 6);
+        assert_eq!(&f.fields[0].1[f.selection()], "sailing");
+        f.edit("\u{7f}", 0);
+        assert_eq!(&f.fields[0].1, "example.net/");
     }
 }

@@ -14,6 +14,9 @@ extern "C" void AperitifCheckInitialized(void);
 @property(nonatomic,strong) NSView *panel;
 @property(nonatomic,strong) NSView *page,*viewport,*documents;
 @property(nonatomic) CGFloat trim;
+@property(nonatomic) BOOL isPrivate,transition,ready;
+@property(nonatomic) CFTimeInterval nextSync;
+@property(nonatomic,copy) NSDictionary *lastControls;
 @property(nonatomic) uint32_t token;
 @property(nonatomic) BOOL hidden;
 @property(nonatomic) BOOL resizing;
@@ -25,7 +28,7 @@ extern "C" void AperitifCheckInitialized(void);
 @end
 
 // The renderer uses window-relative bottom-left coordinates. Keep its input
-// views in a translated coordinate system and leave the browser toolbar alone.
+// views in a translated coordinate system and keep the page origin consistent with its clipped visual frame.
 @interface CoveDocuments : NSView
 @end
 @implementation CoveDocuments
@@ -55,7 +58,7 @@ extern "C" void AperitifCheckInitialized(void);
 }
 - (NSView *)hitTest:(NSPoint)point {
     CoveSurface *s=self.surface;
-    if(s.panel && (s.mode!=0 || !NSPointInRect(point,s.viewport.frame)))return s.panel;
+    if(s.panel && (s.viewport.alphaValue==0 || !NSPointInRect(point,s.viewport.frame)))return s.panel;
     return [super hitTest:point];
 }
 @end
@@ -63,32 +66,69 @@ extern "C" void AperitifCheckInitialized(void);
 static NSMapTable<NSWindow*, CoveSurface*> *surfaces;
 static uint32_t nextToken=0;
 static BOOL creating=NO;
-// Read only the frame roles of the local browser shell. Never descend into
-// document content. An unknown layout keeps the complete browser toolbar.
-struct TopBar { NSRect tabs=NSZeroRect, toolbar=NSZeroRect; int remaining=96; };
-static void chromeFrames(id item,int depth,TopBar &bar) {
-    if(depth>8 || --bar.remaining<0 || ![item respondsToSelector:@selector(accessibilityRole)])return;
-    NSString *role=[item accessibilityRole];
-    if([role isEqual:NSAccessibilityTabGroupRole]){bar.tabs=[item accessibilityFrame];return;}
-    if([role isEqual:NSAccessibilityToolbarRole]){bar.toolbar=[item accessibilityFrame];return;}
-    if(depth && ![role isEqual:NSAccessibilityGroupRole])return;
-    if([item respondsToSelector:@selector(accessibilityChildren)])
-        for(id child in [item accessibilityChildren])chromeFrames(child,depth+1,bar);
+#import "toolbar.h"
+
+// Full-screen Chromium reparents both bars into macOS titlebar accessories.
+// Suppress those views even when AppKit reveals its menu bar at the top.
+static void hideAccessories(NSWindow *w) {
+    for(NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers){
+        if(![c.view isKindOfClass:NSClassFromString(@"ImmersiveModeView")] &&
+           ![c.view isKindOfClass:NSClassFromString(@"TabTitlebarView")])continue;
+        if(!c.view.hidden)c.view.hidden=YES;
+        if(c.fullScreenMinHeight!=0)c.fullScreenMinHeight=0;
+        if(!c.hidden)c.hidden=YES;
+        if(w.toolbar.visible)w.toolbar.visible=NO;
+    }
 }
-static CGFloat stripHeight(CoveSurface *s){
-    if(!s.inset || !rendered_tabs(s.token) || (s.browser.styleMask & NSWindowStyleMaskFullScreen))return 0;
-    TopBar bar;
-    chromeFrames(s.page,0,bar);
-    CGFloat strip=NSMaxY(bar.tabs)-NSMaxY(bar.toolbar);
-    if(strip<25||strip>60||NSWidth(bar.toolbar)<NSWidth(s.page.frame)-4||
-        NSHeight(bar.toolbar)<30||fabs(NSMinY(bar.tabs)-NSMaxY(bar.toolbar))>2||
-        fabs(NSMaxY(s.browser.frame)-NSMaxY(bar.tabs))>2)return 0;
-    return floor(strip);
+// Measure the document itself. This includes any bookmark bar and works for
+// popup windows with a different frame. Never fall back to a visible strip.
+static CGFloat documentInset(CoveSurface *s,const BrowserControls &bar){
+    CGFloat measured=CGFLOAT_MAX;
+    for(NSView *v in s.documents.subviews){
+        if(v.hidden || NSIsEmptyRect(v.frame))continue;
+        CGFloat top=NSHeight(s.page.frame)-NSHeight(v.frame);
+        if(top>=0 && top<320)measured=MIN(measured,top);
+    }
+    BOOL full=(s.browser.styleMask & NSWindowStyleMaskFullScreen)!=0;
+    if(full && measured==CGFLOAT_MAX && !s.transition){
+        for(NSTitlebarAccessoryViewController *c in s.browser.titlebarAccessoryViewControllers){
+            if(c.view.hidden && [c.view isKindOfClass:NSClassFromString(@"TabTitlebarView")])return 0;
+        }
+    }
+    if(measured==CGFLOAT_MAX)return -1;
+    if(!full && bar.tabs && measured<70)return -1;
+    if(!full && bar.toolbar && measured<30)return -1;
+    return ceil(measured);
+}
+// AppKit hands full-display bounds to the web view at the end of an
+// immersive transition. Only correct the full-display document. Split panes
+// and docked developer tools have their own layout.
+static void fitDocument(CoveSurface *s){
+    if(s.transition || !(s.browser.styleMask & NSWindowStyleMaskFullScreen) || s.trim>0)return;
+    NSSize full=s.browser.contentView.bounds.size;
+    for(NSView *v in s.documents.subviews){
+        if(v.hidden || !NSEqualSizes(v.frame.size,full))continue;
+        NSRect target=s.documents.bounds;
+        v.frame=target;
+        for(NSView *widget in v.subviews){
+            if([widget isKindOfClass:NSClassFromString(@"RenderWidgetHostViewCocoa")] && NSEqualSizes(widget.frame.size,full)){
+                widget.frame=v.bounds;
+            }
+        }
+    }
+}
+static void expose(CoveSurface *s){
+    CGFloat opacity=(s.mode==0 && s.ready && !s.transition)?1:0;
+    if(s.viewport.alphaValue!=opacity)s.viewport.alphaValue=opacity;
 }
 static void layout(CoveSurface *s) {
     NSWindow *w=s.browser;
     if (!w || !s.panel || s.resizing) return;
     s.resizing=YES;
+    hideAccessories(w);
+    BrowserControls bar;
+    readFrame(s.page,0,bar);
+    syncControls(s,bar);
     NSRect area=w.contentView.bounds;
     CGFloat inset=s.hidden?0:MIN(s.width,MAX(0,area.size.width-290));
     s.inset=inset;
@@ -99,15 +139,20 @@ static void layout(CoveSurface *s) {
     s.panel.autoresizingMask=NSViewNotSizable;
     NSRect panelFrame=NSMakeRect(0,0,size.width,size.height);
     if(!NSEqualRects(s.panel.frame,panelFrame))s.panel.frame=panelFrame;
-    s.trim=stripHeight(s);
-    CGFloat footer=MAX(7,s.trim-7);
-    NSRect right=NSMakeRect(inset,footer,MAX(1,area.size.width-inset-7),MAX(1,area.size.height-7-footer));
+    CGFloat trim=documentInset(s,bar);
+    s.ready=trim>=0;
+    s.trim=s.ready?trim:((w.styleMask & NSWindowStyleMaskFullScreen)?0:87);
+    // Keep the compositor within the physical window. The engine's backing
+    // layer is capped to that size even when its view is laid out taller.
+    CGFloat footer=MAX(7,s.trim-45);
+    NSRect right=NSMakeRect(inset,footer,MAX(1,area.size.width-inset-7),MAX(1,area.size.height-45-footer));
     if(!NSEqualRects(s.viewport.frame,right))s.viewport.frame=right;
     NSRect page=NSMakeRect(0,0,right.size.width,right.size.height+s.trim);
     if(!NSEqualRects(s.page.frame,page))s.page.frame=page;
     if(!NSEqualRects(s.documents.frame,page))s.documents.frame=page;
     NSPoint origin=NSMakePoint(0,NSHeight(area)-NSHeight(page));
     if(!NSEqualPoints(s.documents.bounds.origin,origin))[s.documents setBoundsOrigin:origin];
+    expose(s);
     [s.panel.layer setNeedsDisplay];
     NSRect f=w.frame;
     CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(f);
@@ -139,6 +184,9 @@ static void mount(NSWindow *w) {
         s.token=++nextToken;
         s.browser=w;
         s.width=250;
+        // Keep the raw Chromium frame out of the first presentation while
+        // GPUI constructs the window.
+        w.contentView.alphaValue=0;
         [surfaces setObject:s forKey:w];
         attach_panel(s.token);
     }
@@ -170,7 +218,9 @@ static void mount(NSWindow *w) {
     s.viewport.layer.masksToBounds=YES;
     s.viewport.clipsToBounds=YES;
     [root addSubview:s.viewport];
+    s.viewport.alphaValue=0;
     [s.viewport addSubview:s.page];
+    s.page.alphaValue=1;
     s.documents=[[CoveDocuments alloc]initWithFrame:s.page.bounds];
     [s.viewport addSubview:s.documents positioned:NSWindowAbove relativeTo:s.page];
     for(NSView *view in [s.page.subviews copy]){
@@ -224,18 +274,35 @@ static void observe(void){
 #endif
                     dispatch_async(dispatch_get_main_queue(),^{
                         if(!s.browser || !s.panel)return;
-                        s.viewport.hidden=s.mode!=0;
+                        expose(s);
                         layout(s);
                         if(s.mode)[s.browser makeFirstResponder:s.panel];
                         else if(s.browser.firstResponder==s.panel)[s.browser makeFirstResponder:s.page];
                         [s.panel.layer setNeedsDisplay];
                     });
                 }
-                if(take_panel_damage(s.token)){
-                    [s.panel.layer setNeedsDisplay];
-                    if(s.mode==0&&!s.trim)dispatch_async(dispatch_get_main_queue(),^{
-                        if(s.browser && s.inset && rendered_tabs(s.token) && stripHeight(s))layout(s);
-                    });
+                BOOL damage=take_panel_damage(s.token);
+                if(damage)[s.panel.layer setNeedsDisplay];
+                CFTimeInterval now=CACurrentMediaTime();
+                if(s.transition || (s.browser.styleMask & NSWindowStyleMaskFullScreen))hideAccessories(s.browser);
+                if(s.browser.visible && (damage || now>=s.nextSync)){
+                    s.nextSync=now+(s.browser.keyWindow?0.20:1.0);
+                    BrowserControls bar;
+                    readFrame(s.page,0,bar);
+                    syncControls(s,bar);
+                    fitDocument(s);
+                    CGFloat trim=documentInset(s,bar);
+                    if((trim>=0)!=s.ready || (trim>=0 && trim!=s.trim)){
+                        s.ready=NO;
+                        expose(s);
+                        dispatch_async(dispatch_get_main_queue(),^{layout(s);});
+                    }
+                }
+                rust::String raw=damage?take_toolbar_action(s.token):rust::String();
+                if(!raw.empty()){
+                    NSData *data=[NSData dataWithBytes:raw.data() length:raw.size()];
+                    NSDictionary *msg=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                    if(msg)dispatch_async(dispatch_get_main_queue(),^{toolbarCommand(s,msg);});
                 }
                 uint32_t op=take_menu_action(s.token);
                 if(op)dispatch_async(dispatch_get_main_queue(),^{menuCommand(s.browser,op);});
@@ -244,12 +311,24 @@ static void observe(void){
     CFRunLoopAddObserver(CFRunLoopGetMain(),observer,kCFRunLoopCommonModes);
     CFRelease(observer);
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    for(NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,
+        NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification]){
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n){
+            CoveSurface *s=[surfaces objectForKey:n.object];
+            if(!s)return;
+            s.transition=[n.name isEqual:NSWindowWillEnterFullScreenNotification]||[n.name isEqual:NSWindowWillExitFullScreenNotification];
+            hideAccessories(s.browser);
+            expose(s);
+            dispatch_async(dispatch_get_main_queue(),^{layout(s);});
+        }];
+    }
     for(NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
        NSWindowDidResizeNotification,NSWindowDidMoveNotification, NSWindowDidChangeOcclusionStateNotification,
-       NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification]) {
+       NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification, NSWindowDidEndSheetNotification]) {
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n){
             NSWindow *w=n.object;
             if(![w isKindOfClass:NSClassFromString(@"BrowserNativeWidgetWindow")])return;
+            if(![surfaces objectForKey:w] && !creating)w.contentView.alphaValue=0;
             dispatch_async(dispatch_get_main_queue(),^{mount(w);});
         }];
     }
@@ -268,7 +347,7 @@ static void observe(void){
         CGFloat x=e.locationInWindow.x;
         if(e.type==NSEventTypeLeftMouseDown){
             if(s.mode!=2&&s.inset>0&&fabs(x-s.inset)<3){drag=s;return nil;}
-            if(s.mode!=2 && ((x>76 && x<MAX(85,s.inset-163)) || (x>s.inset-125 && x<s.inset-94) || (s.mode==1 && x>s.inset && x<s.panel.bounds.size.width-113)) && e.locationInWindow.y>s.panel.bounds.size.height-44){
+            if(s.mode!=2 && ((x>76 && x<MAX(85,s.inset-163)) || (x>s.inset-125 && x<s.inset-94) || (s.mode==1 && x>MAX(s.inset,125) && x<s.panel.bounds.size.width-113)) && e.locationInWindow.y>s.panel.bounds.size.height-44){
                 [s.browser performWindowDragWithEvent:e];return nil;
             }
         }
@@ -288,6 +367,9 @@ static void observe(void){
         BOOL opt=e.modifierFlags & NSEventModifierFlagOption;
         NSString *k=cmd?e.charactersIgnoringModifiers.lowercaseString:e.characters;
         if(!k)return e;
+        if(cmd&&!shift&&!opt&&[k isEqualToString:@"k"] && !s.mode){
+            panel_key(s.token,"l",1);return nil;
+        }
         if(cmd&&!shift&&!opt&&[k isEqualToString:@"s"]){
             s.hidden=!s.hidden;layout(s);return nil;
         }
@@ -312,7 +394,7 @@ int main(int argc,const char **argv){
     if(!mkdtemp(directory))return 1;
     std::string socket=std::string(directory)+"/panel";
     if(setenv("COVE_PANEL_SOCKET",socket.c_str(),1)!=0)return 1;
-    @autoreleasepool{observe();}
+    @autoreleasepool{[NSWindow setAllowsAutomaticWindowTabbing:NO];observe();}
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
         for(NSWindow *w in [NSApp.windows copy])mount(w);
     });

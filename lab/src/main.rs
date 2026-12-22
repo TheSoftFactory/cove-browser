@@ -1,30 +1,8 @@
 //! Launch an isolated full browser. Chromium and GPUI share the AppKit event loop.
 
-mod desk;
-#[rustfmt::skip]
-#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
-#[path = "../../src/import.rs"]
-mod import;
-#[rustfmt::skip]
-#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
-#[path = "../../src/model.rs"]
-mod model;
-#[rustfmt::skip]
-#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
-#[path = "../../src/profile.rs"]
-#[allow(dead_code)]
-mod profile;
-#[rustfmt::skip]
-#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
-#[path = "../../src/security.rs"]
-#[allow(dead_code)]
-mod security;
-mod wire;
-#[rustfmt::skip]
-#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
-#[path = "../../src/workspace.rs"]
-mod workspace;
-
+#[cfg(test)]
+use cove_lab::workspace;
+use cove_lab::{desk, model, profile, security};
 use directories::BaseDirs;
 use serde_json::json;
 use std::{

@@ -1,8 +1,33 @@
 //! Chromium owns NSApplication. Each browser surface owns a GPUI root view.
 mod art;
+pub mod desk;
 mod host;
 mod panel;
+#[rustfmt::skip]
+#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
+#[path = "../../src/import.rs"]
+mod import;
+#[rustfmt::skip]
+#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
+#[path = "../../src/model.rs"]
+pub mod model;
+#[rustfmt::skip]
+#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
+#[path = "../../src/profile.rs"]
+#[allow(dead_code)]
+pub mod profile;
+#[rustfmt::skip]
+#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
+#[path = "../../src/security.rs"]
+#[allow(dead_code)]
+pub mod security;
 mod wire;
+#[rustfmt::skip]
+#[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
+#[path = "../../src/workspace.rs"]
+pub mod workspace;
+
+
 use gpui::{App, ApplicationHandle, WindowHandle};
 use panel::Panel;
 use serde_json::Value;
@@ -106,6 +131,22 @@ pub fn panel_geometry(
 }
 pub fn panel_key(id: u32, text: &str, mods: u32) -> bool {
     with_panel(id, |p, _, cx| p.key(text, mods, cx))
+}
+pub fn toolbar_state(id: u32, json: &str) {
+    if json.len() > 1_048_576 {
+        return;
+    }
+    if let Ok(state) = serde_json::from_str::<Value>(json) {
+        with_panel(id, |p, _, cx| p.toolbar_state(state, cx));
+    }
+}
+pub fn take_toolbar_action(id: u32) -> String {
+    with_panel(id, |p, _, _| {
+        p.toolbar_action
+            .take()
+            .map(|v| v.to_string())
+            .unwrap_or_default()
+    })
 }
 pub fn rendered_tabs(id: u32) -> usize {
     with_panel(id, |p, _, _| p.count())

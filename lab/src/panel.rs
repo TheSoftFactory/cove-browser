@@ -52,6 +52,7 @@ struct Form {
     active: usize,
     selected: bool,
     cursor: Option<usize>,
+    anchor: Option<usize>,
     choice: usize,
     msg: Value,
     return_to: String,
@@ -78,6 +79,9 @@ pub(crate) struct Panel {
     secret: String,
     expanded: bool,
     board: Value,
+    sketch: controls::Sketch,
+    browser: Value,
+    pub(crate) toolbar_action: Option<Value>,
     drag: Option<u64>,
 }
 impl Panel {
@@ -96,7 +100,19 @@ impl Panel {
             }
         });
     }
+    pub(crate) fn toolbar_state(&mut self, state: Value, cx: &mut Context<Self>) {
+        if self.browser == state {
+            return;
+        }
+        self.browser = state;
+        self.bind();
+        self.repaint(cx);
+    }
     fn bind(&mut self) {
+        if self.browser["private"] == true {
+            self.win = 0;
+            return;
+        }
         let windows = list(&self.data["windows"]);
         if self.win != 0 && windows.iter().any(|w| w["id"] == self.win) {
             return;

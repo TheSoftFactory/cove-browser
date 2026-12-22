@@ -36,7 +36,7 @@ async function refresh(){
             tabs.push({id:t.id,win:id,site,active:!!t.active,
                 home:type==='normal'&&['chrome://newtab/','chrome://new-tab-page/','chrome://new-tab-page-third-party/'].includes(t.url),title:clean(t.title),pinned:!!t.pinned,
                 loading:t.status==='loading',sleep:!!canSleep(t),discarded:!!t.discarded,
-                split:t.splitViewId>=0,listing:listing(t.url),hint:hints.get(t.id)||0,
+                split:t.splitViewId>=0,peek:temporary.has(t.id),listing:listing(t.url),hint:hints.get(t.id)||0,
                 url:web(t)&&t.url.length<=32768&&type==='normal'&&!temporary.has(t.id)?t.url:''});
         }
     }
@@ -124,6 +124,12 @@ async function command({event,value:m}){
     case 'forward':await chrome.tabs.goForward(t.id);break;
     case 'zoom':await chrome.tabs.setZoom(t.id,m.zoom/100);break;
     case 'sleep':if(canSleep(t)&&t.url===m.url)await chrome.tabs.discard(t.id);break;
+    case 'keepPeek':
+    case 'keepSplit':
+        if(!temporary.has(t.id)||!web(t)||t.windowId!==m.win||!t.active)return;
+        if(m.op==='keepPeek'&&t.splitViewId>=0)await chrome.tabs.unsplit(t.splitViewId);
+        temporary.delete(t.id);
+        break;
     case 'split':
         if(t.splitViewId>=0)await chrome.tabs.unsplit(t.splitViewId);
         else await chrome.tabs.create({windowId:t.windowId,splitWithTabId:t.id});
