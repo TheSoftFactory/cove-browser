@@ -38,6 +38,14 @@ fn display_address(raw: &str) -> (String, String) {
     }
 }
 impl Panel {
+    fn action_icon(&self, title: &Value) -> gpui::Img {
+        self.icons
+            .get(&crate::extensions::label(name(title)))
+            .map_or_else(
+                || icon("tools", 16.),
+                |art| gpui::img(art.clone()).size(px(18.)).flex_none(),
+            )
+    }
     fn address(&self) -> (String, String) {
         if self.home() {
             return Default::default();
@@ -303,13 +311,6 @@ impl Ui<'_, '_> {
         }
         let slots = ((width - 470).max(0) as usize / 96).min(5);
         for (i, title) in list(&p.browser["actions"]).iter().take(slots).enumerate() {
-            let name = clean(name(title));
-            let tag = name
-                .split_whitespace()
-                .take(2)
-                .filter_map(|s| s.chars().next())
-                .collect::<String>()
-                .to_uppercase();
             bar = bar.child(
                 self.control(pinned_action(i, title))
                     .size(px(27.))
@@ -318,14 +319,7 @@ impl Ui<'_, '_> {
                     .bg(rgba(0xffffff80))
                     .border_1()
                     .border_color(rgba(0xffffff50))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(ACCENT))
-                    .child(if tag.is_empty() {
-                        "•".to_string()
-                    } else {
-                        tag
-                    }),
+                    .child(p.action_icon(title)),
             );
         }
         if p.browser["extensions"] == true || !local {

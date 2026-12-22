@@ -21,10 +21,10 @@ static void captureWindow(NSWindow *window,int second){
     }];
  }
 }
-static void clickTest(CoveSurface *s,CGFloat x,CGFloat top){
+static void clickTest(CoveSurface *s,CGFloat x,CGFloat top,NSEventModifierFlags flags=0){
     for(NSNumber *kind in @[@(NSEventTypeLeftMouseDown),@(NSEventTypeLeftMouseUp)]){
         [NSApp sendEvent:[NSEvent mouseEventWithType:(NSEventType)kind.unsignedIntegerValue location:NSMakePoint(x,s.panel.bounds.size.height-top)
-            modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:s.browser.windowNumber
+            modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:s.browser.windowNumber
             context:nil eventNumber:1 clickCount:1 pressure:1]];
     }
 }
@@ -40,7 +40,59 @@ static void checkFullScreen(CoveSurface *s){
         full,s.isPrivate,hidden,s.viewport.alphaValue==1,size.width,size.height,s.inset);
     clickTest(s,s.inset+150,45+size.height-23);
 }
+static void testKey(CoveSurface *s,NSString *key,unsigned short code,NSEventModifierFlags flags=0){
+    [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:s.browser.windowNumber context:nil
+        characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code]];
+}
+static void checkGestures(void){
+    for(int tick=1;tick<=22;tick++){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,tick*500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            for(CoveSurface *s in surfaces.objectEnumerator)if(s.token==1){
+                switch(tick){
+                    case 1:
+                        [s.browser makeKeyAndOrderFront:nil];
+                        [s.browser setContentSize:NSMakeSize(1100,750)];
+                        panel_key(s.token,"l",1);
+                        break;
+                    case 2:{
+                        NSString *value=[NSString stringWithUTF8String:getenv("COVE_TEST_LINK")];
+                        sendText(s,[value substringToIndex:value.length-1],32);
+                        testKey(s,@"d",2);
+                        [s.input setMarkedText:@"かな" selectedRange:NSMakeRange(2,0) replacementRange:NSMakeRange(NSNotFound,0)];
+                        break;
+                    }
+                    case 3:captureWindow(s.browser,3);break;
+                    case 4:
+                        [s.input insertText:@"👩‍👩‍👦" replacementRange:NSMakeRange(NSNotFound,0)];
+                        testKey(s,@"\177",51);
+                        testKey(s,@"\r",36);
+                        break;
+                    case 6:captureWindow(s.browser,6);break;
+                    case 7:clickTest(s,s.inset+60,95,NSEventModifierFlagShift);break;
+                    case 10:captureWindow(s.browser,10);break;
+                    case 11:panel_key(s.token,"\033",0);break;
+                    case 14:clickTest(s,s.inset+60,195,NSEventModifierFlagShift|NSEventModifierFlagOption);break;
+                    case 17:captureWindow(s.browser,17);break;
+                    case 18:{
+                        NSAppleEventDescriptor *event=[NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass
+                            eventID:kAEGetURL targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+                            returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+                        NSString *link=[[NSString stringWithUTF8String:getenv("COVE_TEST_LINK")]stringByAppendingString:@"-external"];
+                        [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:link] forKeyword:keyDirectObject];
+                        NSError *error=nil;
+                        [event sendEventWithOptions:NSAppleEventSendNoReply timeout:2 error:&error];
+                        break;
+                    }
+                    case 20:clickTest(s,s.inset+55,85);break;
+                    case 22:fprintf(stderr,"COVE toolbar editor=done\n");break;
+                }
+            }
+        });
+    }
+}
 static void proof(void){
+    if(getenv("COVE_TEST_GESTURES")){checkGestures();return;}
     for(int delay=1;delay<=32;delay++){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             for(CoveSurface *s in surfaces.objectEnumerator){

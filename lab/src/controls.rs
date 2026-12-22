@@ -139,23 +139,13 @@ impl Panel {
                     active: 0,
                     msg: m["next"].clone(),
                     return_to: self.page.clone(),
+                    ..Default::default()
                 });
             }
-            "input" => {
-                if let Some(f) = &mut self.form
-                    && id < f.fields.len() as u64
-                {
-                    f.active = id as usize;
-                    f.cursor = None;
-                    f.anchor = None;
-                    f.selected = true
-                }
-            }
             "submit" => self.submit(cx),
-            "routeField" => self.route_focus = Some((id as usize).min(1)),
             "checkInput" => {
                 self.route_focus = None;
-                self.send(json!({"op":"checkRoute","text":self.route[0],"source":self.route[1]}))
+                self.send(json!({"op":"checkRoute","text":input(&self.route,0),"source":input(&self.route,1)}))
             }
             "inspect" => {
                 self.selected = id;
@@ -284,7 +274,7 @@ impl Panel {
             }
             return false;
         }
-        if k == "\u{1b}" {
+        if k == "\u{1b}" && mods != 32 {
             if self.confirm.is_some() || self.form.is_some() {
                 self.act(command("cancel"), cx)
             } else if self.page != "tabs" {
@@ -297,25 +287,17 @@ impl Panel {
             }
             return true;
         }
-        if let Some(i) = self.route_focus
-            && self.form.is_none()
-            && self.confirm.is_none()
-        {
-            if k == "\r" {
+        if self.form.is_none() && self.route_focus.is_some() && self.confirm.is_none() {
+            if k == "\r" && mods != 32 {
                 self.act(command("checkInput"), cx)
-            } else if k == "\t" {
-                self.route_focus = Some(1 - i)
-            } else if k == "\u{7f}" {
-                self.route[i].pop();
-            } else if mods & 1 == 0
-                && self.route[i].len() + k.len() < 4096
-                && !k.chars().any(char::is_control)
-            {
-                self.route[i].push_str(k)
+            } else if k == "\t" && mods != 32 {
+                let i = 1 - self.route.active;
+                self.route_focus = Some(i);
+                self.route.activate(i);
             } else {
-                return false;
+                self.route.handle_key(k, mods, cx);
+                self.route_result.clear();
             }
-            self.route_result.clear();
             self.repaint(cx);
             return true;
         }
@@ -350,27 +332,9 @@ impl Panel {
                 self.submit(cx)
             } else if matches!(k, "\t" | "\r") && mods != 32 {
                 let size = f.fields.len().max(1);
-                f.active = (f.active + if mods & 2 != 0 { size - 1 } else { 1 }) % size;
-                f.selected = true;
-                f.cursor = None;
-                f.anchor = None;
-            } else if mods & 1 != 0 && !matches!(k, "\u{f702}" | "\u{f703}") {
-                if k == "a" {
-                    f.selected = true;
-                    f.anchor = None;
-                    f.cursor = None
-                } else if matches!(k, "c" | "x") && f.msg["op"] != "pairDevices" {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                        f.fields[f.active].1[f.selection()].to_string(),
-                    ));
-                    if k == "x" && !f.selection().is_empty() {
-                        f.edit("", 32)
-                    }
-                } else {
-                    return false;
-                }
+                f.activate((f.active + if mods & 2 != 0 { size - 1 } else { 1 }) % size);
             } else {
-                f.edit(k, mods)
+                f.handle_key(k, mods, cx);
             }
             self.repaint(cx);
             return true;
@@ -527,39 +491,20 @@ impl Ui<'_, '_> {
                 return self.palette(p, f);
             }
             v.push(self.title(f.prompt.clone()));
-            for (i, (hint, value)) in f.fields.iter().enumerate() {
+            for (i, (hint, _)) in f.fields.iter().enumerate() {
                 if f.fields.len() > 1 {
                     v.push(self.note(hint.clone()))
                 }
-                let text = if f.msg["op"] == "pairDevices" && i == 1 {
-                    "•".repeat(value.chars().count().min(40))
-                } else if value.is_empty() {
-                    hint.clone()
-                } else {
-                    f.editing_text(i)
-                };
                 let active = f.active == i;
                 v.push(
                     div()
-                        .id(("field", i))
                         .flex_none()
                         .bg(rgb(0xffffff))
                         .p_2()
                         .rounded(px(8.))
                         .border_1()
                         .border_color(rgb(if active { ACCENT } else { HOVER }))
-                        .text_size(px(13.))
-                        .cursor_text()
-                        .child(
-                            div()
-                                .when(active && f.selected, |s| s.bg(rgb(HOVER)))
-                                .child(text),
-                        )
-                        .on_click(
-                            self.cx.listener(move |p, _, _, cx| {
-                                p.act(json!({"op":"input","id":i}), cx)
-                            }),
-                        )
+                        .child(self.editor(p, f, i, false, hint, 14.))
                         .into_any_element(),
                 );
             }
@@ -938,7 +883,16 @@ impl Ui<'_, '_> {
                             .filter(|line| !line.is_empty())
                             .collect::<Vec<_>>()
                             .join(" · ");
-                        v.push(self.item(title, pinned_action(i, t)));
+                        v.push(
+                            self.control(pinned_action(i, t))
+                                .h(px(38.))
+                                .px(px(10.))
+                                .gap(px(10.))
+                                .bg(rgb(0xffffff))
+                                .child(p.action_icon(t))
+                                .child(div().truncate().child(title))
+                                .into_any_element(),
+                        );
                     }
                 }
                 if p.browser["extensions"] == true {
@@ -1005,6 +959,7 @@ impl Ui<'_, '_> {
 include!("shell.rs");
 include!("toolbar.rs");
 include!("palette.rs");
+include!("editor.rs");
 include!("routing.rs");
 include!("drag.rs");
 include!("easel.rs");

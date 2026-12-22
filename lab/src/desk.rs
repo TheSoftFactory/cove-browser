@@ -199,13 +199,24 @@ impl Desk {
             "capture" => {
                 self.save_page(cur, text, v["title"].as_str().unwrap_or_default())?;
             }
-            "navigate" => {
-                let url = resolve(text, &self.session.engine)?;
-                let mode = v["mode"].as_str().unwrap_or("new");
+            "navigate" | "external" | "pageLink" => {
+                let (url, mode, source) = match op {
+                    "external" => (
+                        web(text).ok_or("Invalid external address")?,
+                        "new",
+                        v["source"].as_str().unwrap_or_default(),
+                    ),
+                    "pageLink" => (web(text).ok_or("Invalid link")?, "new", "Popup"),
+                    _ => (
+                        resolve(text, &self.session.engine)?,
+                        v["mode"].as_str().unwrap_or("new"),
+                        "Cove",
+                    ),
+                };
                 let (mode, space) = match mode {
                     "private" | "peek" | "little" | "split" | "address" => (mode, cur),
                     _ => {
-                        let (target, space) = self.session.route(&url, "Cove", false);
+                        let (target, space) = self.session.route(&url, source, op == "external");
                         (
                             match target {
                                 Destination::Peek => "peek",
@@ -216,7 +227,10 @@ impl Desk {
                         )
                     }
                 };
-                if matches!(mode, "private" | "peek" | "little") || security::transient(&url) {
+                if matches!(mode, "private" | "peek" | "little")
+                    || security::transient(&url)
+                    || (op != "navigate" && self.session.profile_for(space) != 0)
+                {
                     return self.send_url(url, space, mode, 0);
                 }
                 let edited = self
@@ -758,6 +772,29 @@ mod tests {
         desk.command(json!({"op":"restore","id":id})).unwrap();
         assert_eq!(desk.session.tabs.len(), count);
         assert!(desk.session.validate());
+    }
+    #[test]
+    fn external_links_respect_little_and_never_search_untrusted_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = Desk::open(dir.path().join("desk")).unwrap();
+        desk.session.little = true;
+        let count = desk.session.tabs.len();
+        for input in [
+            "file:///tmp",
+            "untrusted text",
+            "https://user:pw@host.test/",
+        ] {
+            assert!(desk.command(json!({"op":"external","text":input})).is_err());
+        }
+        for (address, expected) in [
+            ("https://example.org", "little"),
+            ("https://example.org/?code=secret", "new"),
+        ] {
+            desk.command(json!({"op":"external","text":address,"source":"Mail"}))
+                .unwrap();
+            assert_eq!(desk.events.pop().unwrap()["value"]["mode"], expected);
+        }
+        assert_eq!(desk.session.tabs.len(), count);
     }
     #[test]
     fn preview_and_private_requests_keep_the_workspace_clean() {

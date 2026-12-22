@@ -1,6 +1,7 @@
 //! Chromium owns NSApplication. Each browser surface owns a GPUI root view.
 mod art;
 pub mod desk;
+mod extensions;
 mod host;
 mod panel;
 #[rustfmt::skip]
@@ -38,6 +39,7 @@ use std::{
 };
 
 thread_local! {
+    static LINKS:RefCell<std::collections::VecDeque<Value>>=RefCell::default();
     static APP:OnceCell<ApplicationHandle>=const{OnceCell::new()};
     static REQUESTED:RefCell<HashSet<u32>>=RefCell::default();
     static WINDOWS:RefCell<HashMap<u32,WindowHandle<Panel>>>=RefCell::default();
@@ -60,9 +62,51 @@ fn menu(id: u32, action: u32) {
     COMMANDS.with_borrow_mut(|m| m.insert(id, action));
     changed(id)
 }
+/// Web URLs only. Hold early launch events in memory until a regular
+/// browser window is known, so a private window cannot receive these links.
+pub fn incoming_link(address: &str, source: &str) {
+    let Some(url) = model::web(address) else {
+        return;
+    };
+    LINKS.with_borrow_mut(|q| {
+        if q.len() < 32 {
+            q.push_back(
+                serde_json::json!({"op":"external","text":url,"source":model::label(source)}),
+            );
+        }
+    });
+    send_links();
+}
+fn send_links() {
+    if LINKS.with_borrow(|q| q.is_empty()) {
+        return;
+    }
+    let window = SNAPSHOT.with_borrow(|s| {
+        s["windows"]
+            .as_array()?
+            .iter()
+            .filter(|w| w["type"] == "normal")
+            .max_by_key(|w| w["focused"] == true)?["id"]
+            .as_u64()
+    });
+    let Some(win) = window else { return };
+    TX.with(|slot| {
+        let Some(tx) = slot.get() else { return };
+        LINKS.with_borrow_mut(|q| {
+            while let Some(m) = q.front_mut() {
+                m["win"] = win.into();
+                if tx.try_send(m.clone()).is_err() {
+                    break;
+                }
+                q.pop_front();
+            }
+        })
+    });
+}
 fn deliver(event: Value, cx: &mut App) {
     if event["event"] == "update" {
-        SNAPSHOT.with_borrow_mut(|s| *s = Rc::new(event["value"].clone()))
+        SNAPSHOT.with_borrow_mut(|s| *s = Rc::new(event["value"].clone()));
+        send_links();
     }
     let handles: Vec<_> = WINDOWS.with_borrow(|views| views.values().copied().collect());
     for h in handles {
@@ -128,6 +172,12 @@ pub fn panel_geometry(
     with_panel(id, |p, _, cx| {
         p.geometry([left, top, width, height], [sidebar, footer], key, cx)
     });
+}
+pub fn panel_caret(id: u32) -> u64 {
+    with_panel(id, |p, _, _| {
+        let [x, y] = p.caret.get();
+        ((x.max(0) as u64) << 32) | y.max(0) as u64
+    })
 }
 pub fn panel_key(id: u32, text: &str, mods: u32) -> bool {
     with_panel(id, |p, _, cx| p.key(text, mods, cx))

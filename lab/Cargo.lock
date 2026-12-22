@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "cove-appkit"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "cove-lab",
  "cxx",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "cove-lab"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -968,6 +968,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "unicode-segmentation",
  "url",
  "zeroize",
 ]

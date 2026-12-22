@@ -24,6 +24,16 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path == "/typed" and os.environ.get("COVE_TEST_GESTURES"):
+            self.wfile.write(
+                b'<a style="display:block;height:100px" href="/peek">Peek</a><a style="display:block;height:100px" href="/split">Split</a>'
+            )
+            return
+        if self.path == "/typed-external":
+            self.wfile.write(
+                b'<a style="display:block;height:100px" target="_blank" href="/blank">New tab</a>'
+            )
+            return
         title = {
             "/typed": "Typing in the address bar",
             "/first": "Cove window test",
@@ -51,19 +61,23 @@ with (
     sidebar = tmp / "sidebar"
     shutil.copytree(contents / "Resources/sidebar", sidebar)
     if len(sys.argv) > 2:
-        shutil.copyfile(Path("sidebar/worker.js"), sidebar / "worker.js")
+        shutil.copytree("sidebar", sidebar, dirs_exist_ok=True)
     if len(sys.argv) > 2:
         import hashlib
 
         action = tmp / "action"
         action.mkdir()
+        shutil.copyfile("art/boost.png", action / "reader.png")
         (action / "manifest.json").write_text(
             json.dumps(
                 {
                     "name": "Sample Reader",
                     "version": "1",
                     "manifest_version": 3,
-                    "action": {"default_title": "Read article"},
+                    "action": {
+                        "default_title": "Read article",
+                        "default_icon": "reader.png",
+                    },
                     "background": {"service_worker": "worker.js"},
                     "host_permissions": ["http://127.0.0.1/*"],
                 }
@@ -83,6 +97,17 @@ with (
 const testBase='BASE';
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 chrome.runtime.onInstalled.addListener(async()=>{
+    if(gesturesOnly){
+        chrome.tabs.onUpdated.addListener(async(id,change,t)=>{
+            if(change.status!=='complete'||!t.url?.startsWith(testBase))return;
+            if(t.url===testBase+'/peek'||t.url===testBase+'/split'){
+                await wait(300);
+                const tab=await chrome.tabs.get(id);
+                await fetch(testBase+'/verified'+t.url.slice(testBase.length)+'/'+(tab.splitViewId>=0)+'/'+temporary.has(id));
+            }
+        });
+        return;
+    }
     const one=(await chrome.windows.getAll({windowTypes:['normal']}))[0];
     // The native surface can start later than the worker on a cold build.
     if (instrumented) {
@@ -109,7 +134,9 @@ chrome.runtime.onInstalled.addListener(async()=>{
     await chrome.windows.update(one.id,{focused:true});
     await chrome.windows.create({incognito:true,url:testBase+'/private'});
 });
-""".replace("BASE", base).replace("instrumented", json.dumps(len(sys.argv) > 2))
+""".replace("gesturesOnly", json.dumps(bool(os.environ.get("COVE_TEST_GESTURES"))))
+            .replace("BASE", base)
+            .replace("instrumented", json.dumps(len(sys.argv) > 2))
         )
     launch = fixture(contents, tmp / "test", sidebar)
     if len(sys.argv) > 2:
@@ -137,7 +164,7 @@ chrome.runtime.onInstalled.addListener(async()=>{
                 time.sleep(0.1)
                 if (
                     len(sys.argv) > 2
-                    and _ > 300
+                    and _ > (70 if os.environ.get("COVE_TEST_GESTURES") else 300)
                     and _ % 5 == 0
                     and b"COVE toolbar editor=" in (tmp / "errors").read_bytes()
                 ):
@@ -160,6 +187,19 @@ chrome.runtime.onInstalled.addListener(async()=>{
     assert alive
     raw = (tmp / "desk/session.json").read_text()
     state = json.loads(raw)
+    if os.environ.get("COVE_TEST_GESTURES"):
+        assert {"/typed-external", "/blank"} <= site.hits
+        assert {
+            "/typed",
+            "/verified/peek/true/true",
+            "/verified/split/true/false",
+        } <= site.hits
+        assert not any(
+            t["url"] == base + "/peek" for t in state["tabs"] + state["archive"]
+        )
+        assert any(t["url"] == base + "/split" for t in state["tabs"])
+        print("PASS")
+        sys.exit(0)
     pages = [
         (t["url"].replace(base, ""), t["pin"] is not None)
         for t in state["tabs"]

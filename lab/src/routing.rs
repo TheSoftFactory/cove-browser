@@ -123,16 +123,11 @@ impl Ui<'_, '_> {
                 .mt(px(13.))
                 .into_any_element(),
         );
-        let test = |i| json!({"op":"routeField","id":i});
         let input = |i: usize, caption: &'static str| {
             let active = p.route_focus == Some(i);
-            let mut value = p.route[i].clone();
-            if active {
-                value.push('▏')
-            } else if value.is_empty() {
-                value = caption.into()
-            }
-            self.control(test(i))
+            div()
+                .flex()
+                .items_center()
                 .bg(rgb(0xf4f3f9))
                 .h(px(39.))
                 .min_w_0()
@@ -140,7 +135,7 @@ impl Ui<'_, '_> {
                 .cursor_text()
                 .border_color(rgb(if active { ACCENT } else { 0xeae9f1 }))
                 .px(px(10.))
-                .child(div().truncate().child(value))
+                .child(self.editor(p, &p.route, i, true, caption, 14.))
         };
         out.push(self.group(vec![
                 input(0, "https://example.org/").flex_1().into_any_element(),

@@ -1,5 +1,6 @@
-// Chromium adapter only. GPUI owns every Cove control. No page or external message endpoint.
+// Chromium adapter only. GPUI owns every Cove control. No external message endpoint.
 'use strict';
+let queue=Promise.resolve();
 let port, timer, revision=0, previous='', applying=0;
 const closed=new Set(), hints=new Map(), temporary=new Set();
 const web=t=>t && !t.incognito && /^https?:\/\//.test(t.url||'');
@@ -61,6 +62,32 @@ async function checked(id){
     const t=await chrome.tabs.get(id);
     if(!t.incognito)return t;
 }
+// Rebuild a fixed web-link request from the trusted tab and URL. The caller
+// cannot supply a workspace command, target window, profile or tab ID.
+async function gesture(m,sender) {
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||!web(sender.tab)||
+        !['peek','split','link'].includes(m?.gesture)||typeof m.url!=='string'||m.url.length>32768)return;
+    const u=new URL(m.url);
+    if(!['http:','https:'].includes(u.protocol)||u.username||u.password||
+        /[?&#](code|access_token|id_token|state|samlresponse)=/i.test(u.href))return;
+    if(u.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname))return;
+    const t=await checked(sender.tab.id);
+    if(!web(t)||!t.active||t.pendingUrl||t.windowId!==sender.tab.windowId||
+        t.url!==sender.url||t.url!==sender.tab.url)return;
+    const w=await chrome.windows.get(t.windowId);
+    if(w.type!=='normal'||w.incognito||!w.focused)return;
+    if(m.gesture==='link'){
+        if(port)port.postMessage({op:'pageLink',win:t.windowId,live:t.id,url:u.href});
+        else await chrome.tabs.create({windowId:t.windowId,url:u.href});
+        return;
+    }
+    const opened=await chrome.tabs.create({windowId:t.windowId,splitWithTabId:t.id,url:u.href,active:true});
+    if(m.gesture==='peek')temporary.add(opened.id);
+}
+chrome.runtime.onMessage.addListener((m,sender)=>{
+    applying++;
+    queue=queue.then(()=>gesture(m,sender)).catch(()=>{}).finally(()=>{applying--;schedule()});
+});
 async function command({event,value:m}){
     if(event==='styles') {
         const old=await styles();
@@ -148,6 +175,9 @@ async function styles(){return cache??=(await chrome.storage.local.get('styles')
 async function decorate(t){
     if(!web(t))return;
     const u=new URL(t.url);
+    // Static gesture matching must not grant implicit consent for a Boost.
+    const grant='boost:'+u.protocol+'//'+u.hostname;
+    if(!(await chrome.storage.local.get(grant))[grant])return;
     if(!await chrome.permissions.contains({origins:[u.protocol+'//'+u.hostname+'/*']}))return;
     const css=(await styles()).find(s=>s.host===u.hostname)?.css||'';
     await chrome.scripting.executeScript({target:{tabId:t.id},args:[css,u.origin],
@@ -160,7 +190,6 @@ async function decorate(t){
             node.textContent=rules;document.documentElement.append(node);
         }}).catch(()=>{});
 }
-let queue=Promise.resolve();
 function connect(){
     if(port)return;
     port=chrome.runtime.connectNative('org.cove.panel');
@@ -186,7 +215,10 @@ chrome.action.onClicked.addListener(async t=>{
     connect();
     if(web(t)&&(await styles()).some(b=>b.host===new URL(t.url).hostname)){
         const u=new URL(t.url);
-        if(await chrome.permissions.request({origins:[u.protocol+'//'+u.hostname+'/*']}))await decorate(t);
+        if(await chrome.permissions.request({origins:[u.protocol+'//'+u.hostname+'/*']})){
+            await chrome.storage.local.set({['boost:'+u.protocol+'//'+u.hostname]:true});
+            await decorate(t);
+        }
     } else port?.postMessage({op:'shortcut',page:'tools',win:t.windowId});
 });
 chrome.commands.onCommand.addListener((page,t)=>port?.postMessage({op:'shortcut',page,win:t?.windowId}));

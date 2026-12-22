@@ -4,7 +4,7 @@ use gpui::{
     WindowOptions, div, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
-use std::{rc::Rc, thread};
+use std::{cell::Cell, rc::Rc, thread};
 #[path = "controls.rs"]
 mod controls;
 
@@ -54,6 +54,10 @@ struct Form {
     cursor: Option<usize>,
     anchor: Option<usize>,
     choice: usize,
+    undo: Vec<controls::Edit>,
+    redo: Vec<controls::Edit>,
+    marked: String,
+    dragging: bool,
     msg: Value,
     return_to: String,
 }
@@ -71,7 +75,8 @@ pub(crate) struct Panel {
     selected: u64,
     form: Option<Form>,
     notice: String,
-    route: [String; 2],
+    route: Form,
+    pub(crate) caret: Rc<Cell<[i32; 2]>>,
     route_focus: Option<usize>,
     route_result: String,
     confirm: Option<(String, Value)>,
@@ -81,6 +86,8 @@ pub(crate) struct Panel {
     board: Value,
     sketch: controls::Sketch,
     browser: Value,
+    icons: crate::extensions::Icons,
+    icon_labels: Vec<String>,
     pub(crate) toolbar_action: Option<Value>,
     drag: Option<u64>,
 }
@@ -103,6 +110,30 @@ impl Panel {
     pub(crate) fn toolbar_state(&mut self, state: Value, cx: &mut Context<Self>) {
         if self.browser == state {
             return;
+        }
+        let labels: Vec<_> = list(&state["actions"])
+            .iter()
+            .map(|v| crate::extensions::label(name(v)))
+            .collect();
+        if labels != self.icon_labels {
+            self.icons.retain(|k, _| labels.contains(k));
+            self.icon_labels = labels.clone();
+            if !labels.is_empty() {
+                let wanted = labels.clone();
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { crate::extensions::load(wanted) });
+                cx.spawn(async move |this, cx| {
+                    let icons = task.await;
+                    let _ = this.update(cx, |p, cx| {
+                        if p.icon_labels == labels {
+                            p.icons = icons;
+                            p.repaint(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
         }
         self.browser = state;
         self.bind();
@@ -289,6 +320,10 @@ pub fn open(id: u32, cx: &mut App) -> gpui::Task<anyhow::Result<WindowHandle<Pan
     };
     cx.open_window(options, move |_, cx| {
         cx.new(|_| Panel {
+            route: Form {
+                fields: vec![Default::default(); 2],
+                ..Default::default()
+            },
             id,
             width: 250,
             data: crate::SNAPSHOT.with_borrow(Clone::clone),

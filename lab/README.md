@@ -1,17 +1,18 @@
-# Cove Lab 0.3.1 for Apple silicon
+# Cove Lab 0.3.2 for Apple silicon
 
 Cove Lab is an experimental native browser built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
 
-**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. The [previous measurements](RESULTS.md) apply to 0.2.0. The 0.4.2 WebKit preview has a different app ID, profile and update channel.
+**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
 
-Read the [0.3.1 verification notes](VERIFICATION.md) for coverage and limits.
+Read the [0.3.2 verification notes](VERIFICATION.md) for coverage and limits.
 
 ## Try it
 
-Quit earlier Cove Lab versions before opening 0.3.1. Lab 0.3.0 and 0.3.1 share a profile. The WebKit preview uses separate storage.
+Quit earlier Cove Lab versions before opening 0.3.2. Lab 0.3.0, 0.3.1 and 0.3.2 share a profile. The WebKit preview uses separate storage.
 
 - The sidebar belongs to each browser window. Press ⌘S to hide or restore it. Drag the divider to adjust its width. The clock uses local time. Change to a 24-hour clock in Preferences.
 - Press ⌘T to search, open a tab or run a command. Use the up and down arrows to choose an item, Return to activate and Escape to dismiss. Type `>` to filter commands. Click the GPUI address bar or use ⌘L to edit the current address. Shift+Return opens a regular link or search alongside the active page. Use the sliders beside the address to ask Chromium for site information when available. Search in the Cove bar uses the provider you choose in Preferences.
+- Shift-click a regular web link for Peek or Option-Shift-click to keep the new page in Split. Escape closes an active preview. Scripts, frames, downloads, private browsing and some sign-in links use Chromium’s ordinary behavior. A new-tab link can use Air Traffic Control when the site allows the opener to be dropped.
 - New regular web tabs appear in the workspace automatically. The same row follows a page through navigation, pinning and moves between windows. A saved link without a running page opens on demand. Right-click a row or Favorite for tab options. Drag a tab onto a folder, another tab, a Favorite, New Tab or a Space. Confirm moves that cross profiles and save your work first.
 - Press ⌘D to pin or unpin. Closing a pin returns it to its original address. Ordinary closed tabs go to Archive. Use ⇧⌘T to restore one. Closing a window retains its workspace links. Unload a background page from its tab options only after saving unsent work.
 - Click the Space name for folders and themes. The archive and tools buttons sit at the bottom left. The plus button opens more tools, including import, export and private windows. Review the summary before importing Arc Markdown or browser bookmarks.
@@ -26,14 +27,14 @@ Quit earlier Cove Lab versions before opening 0.3.1. Lab 0.3.0 and 0.3.1 share a
 |---|---|
 | Windows | GPUI draws the sidebar, address bar, navigation controls and pinned extension actions. macOS supplies the window buttons. Cove clips the browser frame to the document and hides Chromium’s separate full-screen titlebar views. Hiding the sidebar leaves tabs accessible with keyboard shortcuts. An unrecognized layout may leave the page blank. There is no fallback that intentionally reveals a tab strip. |
 | Profiles | Personal and Work use separate Chromium data directories. Opening a Work link launches a separate instance with its own workspace. Existing pages and the Chromium address bar remain in their originating profile. |
-| Routing | Cove searches and links use the 0.4.2 rule model. The launcher accepts `--from=Mail` to choose a destination profile. It rejects mixed-profile batches. Launcher routing does not reproduce Peek or Little Cove. There is no OS default-browser registration. Page links and scripted sign-in flows stay with Chromium. |
-| Editing | The command bar supports paste, copy, cut, Shift selection, Option word movement and deletion. Complex input methods and grapheme clusters need further work. Easels use the shared file format for movable cards and freehand strokes. |
+| Routing | The outer app declares HTTP and HTTPS support. Incoming macOS web events use the first matching rule in a regular window, including Peek and Little Cove. Sender names are best effort. Cove never changes the default browser. Direct command-line launches with `--from=Mail` choose a profile, reject mixed profiles and open regular tabs. |
+| Editing | The command bar, forms and test-link fields share a GPUI editor. Click or drag, double-click a word, triple-click the field, extend with Shift, move or delete by word with Option, or use ⌘Z and ⇧⌘Z. A per-window AppKit input context supplies marked text and commits. Pairing fields have no clipboard export or undo history. Website editors stay with Chromium. |
 | Security | Chromium owns site information, permission prompts, authentication, extension popups, the pin menu, settings and downloads. GPUI displays the origin and an editable address. A displayed scheme alone does not establish a page’s trustworthiness. Check site information before sharing data. This build has no dedicated update feed. Clearing the workspace archive leaves browser data in place. New links are stored in plain text locally. Login callback filtering is best effort. |
 | Platforms | The Mac host requires Apple silicon. Windows and Linux still need native host integration. |
 
 ## Chrome extensions
 
-- **Extensions** opens a GPUI list of pinned actions in a regular window. Use **All extensions and pin settings** to pin or unpin actions in Chromium’s menu. The toolbar uses initials derived from action titles. A click invokes the engine’s action, including its popup if present. At most five shortcuts fit in the toolbar. **Manage extensions** opens Chromium’s extension manager. Use **Developer mode → Load unpacked** only with reviewed folders from trusted publishers. The runtime reads the contents of those folders after installation.
+- **Extensions** opens a GPUI list of pinned actions in a regular window. Use **All extensions and pin settings** to pin or unpin actions in Chromium’s menu. GPUI loads the extension’s local PNG action icon or manifest icon when its title or name matches uniquely. The fallback is a tools glyph. Badges, dynamically replaced art, non-PNG formats and unmatched localizations may differ from the engine’s menu. A click invokes the engine’s action, including its popup if present. At most five shortcuts fit in the toolbar. **Manage extensions** opens Chromium’s extension manager. Use **Developer mode → Load unpacked** only with reviewed folders from trusted publishers. The runtime reads the contents of those folders after installation.
 - **Web Store** opens Google's catalog. On a detail page, click **Download CRX from Google** to request a package. The sidebar rechecks the current listing and uses a fixed HTTPS endpoint. This sends Google the requested extension ID, browser version and normal connection metadata. The action does not install code silently. Chromium decides whether it can install the file. Check the publisher, requested permissions and updates yourself.
 - The build uses Chromium’s extension runtime. [Upstream documents differences from Google's store](https://github.com/ungoogled-software/ungoogled-chromium-wiki/blob/master/faq.md). Automatic store updates, one-click installation, Google identity services, vendor-specific password manager integrations and every third-party extension are not guaranteed. No third-party extensions ship in the lab package.
 
@@ -51,7 +52,7 @@ For a local build you trust, macOS can offer Always Allow for that app and the C
 
 Rust forbids handwritten unsafe code. The bridge crate permits the linker attributes generated by cxx. This does not cover native Objective-C++, the engine or third-party dependencies. The outer launcher has a hardened runtime. The engine host does not.
 
-The bundled Manifest V3 worker exchanges tab and window snapshots with one native messaging host. The local GPUI connection uses a Unix socket under an owner-only temporary directory. The worker has no workspace document, external message handler or remote debugging server. It skips private tabs. Optional site permissions enable CSS Boosts. Only grant permission on sites you trust.
+The bundled Manifest V3 worker exchanges tab and window snapshots with one native messaging host. The local GPUI connection uses a Unix socket under an owner-only temporary directory. The worker has no workspace document, external message handler or remote debugging server. It skips private tabs. An isolated top-level script runs on eligible regular HTTP and HTTPS pages. It listens for trusted primary clicks on links, including Shift-click, Option-Shift-click and eligible links targeting a new tab. It sends the gesture and target URL to the worker. It has no keyboard listener or page message handler. The worker checks the sender, frame, URL, active tab and focused regular window. The native host receives only a fixed link request for ordinary new-tab routing. CSS Boosts require a separate per-host action and permission check. Only grant permission on sites you trust.
 
 Cove includes no analytics service. Launch settings request disabled background networking, sync and crash reporting. Sites, search providers and extensions can still generate traffic.
 
@@ -80,6 +81,7 @@ Run these checks from this directory. Use a fresh test directory and no personal
 export LAB_APP="/absolute/path/output/Cove Lab.app"
 export COVE_APP="/absolute/path/Cove.app"
 sh tests/window.sh "$LAB_APP"
+COVE_TEST_GESTURES=1 sh tests/window.sh "$LAB_APP"
 python3 tests/workspace.py "$LAB_APP"
 python3 tests/profiles.py "$LAB_APP"
 python3 tests/runtime.py "$LAB_APP"

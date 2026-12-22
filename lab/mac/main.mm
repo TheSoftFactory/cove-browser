@@ -8,7 +8,9 @@
 extern "C" int ChromeMain(int,const char**);
 extern "C" void AperitifCheckInitialized(void);
 
+@class CoveInput;
 @interface CoveSurface : NSObject
+@property(nonatomic,strong) CoveInput *input;
 @property(nonatomic,weak) NSWindow *browser;
 @property(nonatomic,strong) NSWindow *backing;
 @property(nonatomic,strong) NSView *panel;
@@ -67,6 +69,8 @@ static NSMapTable<NSWindow*, CoveSurface*> *surfaces;
 static uint32_t nextToken=0;
 static BOOL creating=NO;
 #import "toolbar.h"
+#import "input.h"
+#import "links.h"
 
 // Full-screen Chromium reparents both bars into macOS titlebar accessories.
 // Suppress those views even when AppKit reveals its menu bar at the top.
@@ -266,6 +270,7 @@ static void observe(void){
             for(CoveSurface *s in surfaces.objectEnumerator) {
                 if(!s.panel)continue;
                 uint32_t mode=panel_mode(s.token);
+                if(s.input && (!s.browser.keyWindow || !panel_key(s.token,"",16)))finishInput(s);
                 if(s.mode!=mode){
                     s.mode=mode;
 #ifdef COVE_WINDOW_TEST
@@ -311,6 +316,9 @@ static void observe(void){
     CFRunLoopAddObserver(CFRunLoopGetMain(),observer,kCFRunLoopCommonModes);
     CFRelease(observer);
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    for(NSNotificationName notice in @[NSApplicationWillFinishLaunchingNotification,NSApplicationDidFinishLaunchingNotification]){
+        [center addObserverForName:notice object:nil queue:nil usingBlock:^(NSNotification *n){installReceiver();}];
+    }
     for(NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,
         NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification]){
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n){
@@ -335,6 +343,7 @@ static void observe(void){
     [center addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *n){
         CoveSurface *s=[surfaces objectForKey:n.object];
         if(!s)return;
+        finishInput(s);
         [surfaces removeObjectForKey:n.object];
         [s.panel removeFromSuperview];
         dispatch_async(dispatch_get_main_queue(),^{detach_panel(s.token);});
@@ -346,6 +355,8 @@ static void observe(void){
         static __weak CoveSurface *drag;
         CGFloat x=e.locationInWindow.x;
         if(e.type==NSEventTypeLeftMouseDown){
+            if(s.input.hasMarkedText)[s.input unmarkText];
+            finishInput(s);
             if(s.mode!=2&&s.inset>0&&fabs(x-s.inset)<3){drag=s;return nil;}
             if(s.mode!=2 && ((x>76 && x<MAX(85,s.inset-163)) || (x>s.inset-125 && x<s.inset-94) || (s.mode==1 && x>MAX(s.inset,125) && x<s.panel.bounds.size.width-113)) && e.locationInWindow.y>s.panel.bounds.size.height-44){
                 [s.browser performWindowDragWithEvent:e];return nil;
@@ -366,7 +377,7 @@ static void observe(void){
         BOOL shift=e.modifierFlags & NSEventModifierFlagShift;
         BOOL opt=e.modifierFlags & NSEventModifierFlagOption;
         NSString *k=cmd?e.charactersIgnoringModifiers.lowercaseString:e.characters;
-        if(!k)return e;
+        if(!k)k=@"";
         if(cmd&&!shift&&!opt&&[k isEqualToString:@"k"] && !s.mode){
             panel_key(s.token,"l",1);return nil;
         }
@@ -375,9 +386,18 @@ static void observe(void){
         }
         if(s.panel.hidden)return e;
         uint32_t mods=(cmd?1:0)|(shift?2:0)|(opt?4:0);
-        if(cmd&&[k isEqualToString:@"v"]&&panel_key(s.token,"",16)){
+        BOOL editing=panel_key(s.token,"",16);
+        if(editing && cmd && s.input.hasMarkedText)[s.input unmarkText];
+        if(editing && !cmd){
+            const unichar ch=k.length?[k characterAtIndex:0]:0;
+            if(s.input.hasMarkedText || !k.length || (ch>=32 && ch!=127 && !(ch>=0xf700 && ch<=0xf8ff))){
+                if(interpretInput(s,e))return nil;
+            }
+            if(s.input.hasMarkedText && ch==27){finishInput(s);return nil;}
+        }
+        if(cmd&&[k isEqualToString:@"v"]&&editing){
             NSString *value=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-            if(value&&value.length<=48000)panel_key(s.token,value.UTF8String,32);
+            if(value.length)sendText(s,value,32);
             return nil;
         }
         if(panel_key(s.token,k.UTF8String,mods))return nil;

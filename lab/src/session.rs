@@ -284,6 +284,19 @@ pub fn serve(root: std::path::PathBuf, mut panel: UnixStream) -> Result<(), Box<
                         desk.info(e.to_string())
                     }
                 }
+                "pageLink" => {
+                    // The worker can supply a web address, never a free-form
+                    // native command, destination profile or selection.
+                    if desk.live.iter().any(|t| {
+                        t["active"] == true
+                            && t["win"] == desk.selected_window
+                            && t["id"] == m["live"]
+                    }) && let Some(url) = m["url"].as_str().and_then(web)
+                        && let Err(e) = desk.command(json!({"op":"pageLink","text":url}))
+                    {
+                        desk.info(e.to_string());
+                    }
+                }
                 "shortcut" => desk.js("page", m["page"].clone()),
                 "failed" => desk.info("Chromium could not complete that action."),
                 _ => continue,

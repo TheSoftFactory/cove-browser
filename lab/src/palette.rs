@@ -80,7 +80,6 @@ impl Panel {
 }
 impl Ui<'_, '_> {
     fn palette(&self, p: &Panel, f: &Form) -> Vec<AnyElement> {
-        let raw = &f.fields[0].1;
         let mut row = div()
             .flex()
             .items_center()
@@ -89,14 +88,7 @@ impl Ui<'_, '_> {
             .flex_none()
             .px(px(12.))
             .child(icon("search", 20.));
-        let mut text = div().flex_1().min_w_0().truncate().text_size(px(18.));
-        if raw.is_empty() {
-            text = text.text_color(rgb(MUTED)).child("Search or enter URL");
-        } else {
-            text = text
-                .when(f.selected, |s| s.bg(rgb(HOVER)))
-                .child(f.editing_text(0));
-        }
+        let text = self.editor(p, f, 0, false, "Search or enter URL", 18.);
         row = row.child(text).child(self.glyph("x", command("cancel")));
         let mut result = vec![row.into_any_element()];
         for (i, Choice(key, title, tag, msg)) in p.choices(f).into_iter().enumerate() {
@@ -117,113 +109,6 @@ impl Ui<'_, '_> {
         result
     }
 }
-impl Form {
-    fn selection(&self) -> std::ops::Range<usize> {
-        let len = self.fields[self.active].1.len();
-        if self.selected {
-            return 0..len;
-        }
-        let pos = self.cursor.unwrap_or(len);
-        let start = self.anchor.unwrap_or(pos);
-        start.min(pos)..start.max(pos)
-    }
-    fn editing_text(&self, i: usize) -> String {
-        let mut value = self.fields[i].1.clone();
-        if self.active == i && !self.selected {
-            let cursor = self.cursor.unwrap_or(value.len());
-            let selection = self.selection();
-            if selection.is_empty() {
-                value.insert(cursor, '▏');
-            } else {
-                value.insert(selection.end, '▏');
-                value.insert(selection.start, '▕');
-            }
-            if self.msg["op"] == "navigate" {
-                let start = value[..cursor]
-                    .char_indices()
-                    .rev()
-                    .nth(43)
-                    .map_or(0, |(n, _)| n);
-                value = value[start..].into()
-            }
-        }
-        value
-    }
-    fn edit(&mut self, k: &str, mods: u32) {
-        if self.fields.len() <= self.active {
-            return;
-        }
-        let range = self.selection();
-        let Some((_, value)) = self.fields.get_mut(self.active) else {
-            return;
-        };
-        let pos = self.cursor.unwrap_or(value.len());
-        let prev = value[..pos]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(n, _)| n);
-        let next = value[pos..]
-            .chars()
-            .next()
-            .map_or(pos, |ch| pos + ch.len_utf8());
-        let start = range.start;
-        let end = range.end;
-        let mut keep = start;
-        if mods != 32 && matches!(k, "\u{f702}" | "\u{f703}") {
-            let left = k == "\u{f702}";
-            let extend = mods & 2 != 0;
-            let destination = if mods & 1 != 0 {
-                if left { 0 } else { value.len() }
-            } else if !extend && start != end {
-                if left { start } else { end }
-            } else if mods & 4 != 0 {
-                let word = |ch: char| ch.is_alphanumeric() || ch == '_';
-                if left {
-                    let begin = value[..pos].trim_end_matches(|c: char| !word(c));
-                    begin.trim_end_matches(word).len()
-                } else {
-                    let end = value[pos..].trim_start_matches(|c: char| !word(c));
-                    value.len() - end.trim_start_matches(word).len()
-                }
-            } else if left {
-                prev
-            } else {
-                next
-            };
-            self.anchor = extend.then_some(self.anchor.unwrap_or(pos));
-            self.cursor = Some(destination);
-            self.selected = false;
-            self.choice = 0;
-            return;
-        } else if mods != 32 && matches!(k, "\u{7f}" | "\u{8}" | "\u{f728}") {
-            if start != end {
-                value.replace_range(start..end, "");
-            } else if k == "\u{f728}" {
-                value.replace_range(pos..next, "");
-            } else {
-                keep = prev;
-                value.replace_range(prev..pos, "");
-            }
-        } else if mods == 32
-            || (!k.is_empty()
-                && k.chars()
-                    .all(|ch| !ch.is_control() && !(0xf700..=0xf8ff).contains(&(ch as u32))))
-        {
-            if value.len() - (end - start) + k.len() > 48000 {
-                return;
-            }
-            value.replace_range(start..end, k);
-            keep += k.len();
-        } else {
-            return;
-        }
-        self.choice = 0;
-        self.selected = false;
-        self.cursor = Some(keep);
-        self.anchor = None;
-    }
-}
-
 #[cfg(test)]
 mod editing_tests {
     use super::*;

@@ -13,7 +13,8 @@ const sent=[],actions=[];
 const port={onMessage:event(),onDisconnect:event(),postMessage:x=>sent.push(x)};
 const ops=new Proxy({}, {get:(_,k)=>async(...a)=>actions.push([k,...a])});
 assert.equal(manifest.incognito,'not_allowed');
-assert.equal(manifest.content_scripts,undefined);
+assert.deepEqual(manifest.content_scripts,[{matches:['http://*/*','https://*/*'],js:['gestures.js'],
+    world:'ISOLATED',all_frames:false,run_at:'document_start'}]);
 assert.equal(manifest.externally_connectable,undefined);
 const tabs=[
   {id:3,windowId:7,active:true,title:'Example',url:'https://example.org/'},
@@ -22,9 +23,9 @@ const tabs=[
   {id:8,windowId:7,incognito:true,title:'Private marker',url:'https://private.example/'}
 ];
 const chrome={
- runtime:{connectNative:name=>{assert.equal(name,'org.cove.panel');return port},onStartup:event(),onInstalled:event()},
+ runtime:{id,onMessage:event(),connectNative:name=>{assert.equal(name,'org.cove.panel');return port},onStartup:event(),onInstalled:event()},
  action:{onClicked:event()},alarms:{onAlarm:event()},commands:{onCommand:event()},
- windows:{onFocusChanged:event(),onBoundsChanged:event(),onCreated:event(),onRemoved:event(),update:ops.focus,
+ windows:{get:async()=>({type:'normal',focused:true}),onFocusChanged:event(),onBoundsChanged:event(),onCreated:event(),onRemoved:event(),update:ops.focus,
     getAll:async()=>[{type:'normal',id:7,tabs},{id:8,incognito:true,tabs:[tabs[3]]}]},
  tabs:{query:async()=>tabs,get:async id=>tabs.find(t=>t.id===id),
     onActivated:event(),onCreated:event(),onRemoved:event(),onUpdated:event(),onMoved:event(),onAttached:event(),
@@ -84,3 +85,86 @@ assert.equal(stateOfPreview().peek,false);
 assert.equal(stateOfPreview().url,preview.url);
 assert.deepEqual(actions.at(-1),['unsplit',77]);
 console.log('Peek promotion and originating-window checks passed');
+
+// The page cannot dispatch arbitrary requests to the desktop command channel.
+const incoming=chrome.runtime.onMessage.fn;
+const sender={id,tab:tabs[0],frameId:0,url:tabs[0].url};
+const message={gesture:'split',url:'https://example.org/read'};
+const created=[];
+chrome.tabs.create=async options=>{created.push(options);return {id:30}};
+for(const patch of [{frameId:1},{id:'other'},{tab:tabs[3]},{tab:tabs[2]},{url:'https://elsewhere.test/'}])
+    incoming(message,{...sender,...patch});
+for(const patch of [{gesture:'close'},{url:'file:///tmp'},{url:'https://u:p@example.org/'},{url:'https://example.org/?code=private'}])
+    incoming({...message,...patch},sender);
+await wait(25);
+assert.equal(created.length,0);
+class HTMLAnchorElement{
+    target='_blank';href=message.url;
+    hasAttribute(k){return k==='href'}
+    relList={contains:()=>false}
+}
+let listener,ordinary;
+const win={addEventListener:(key,f,capture)=>{assert.equal(key,'click');if(capture)listener=f;else ordinary=f}};
+win.top=win;
+const isolated={window:win,URL,HTMLAnchorElement,chrome:{extension:{},runtime:{id,
+    sendMessage:async m=>incoming(m,sender)}}};
+runInNewContext(readFileSync('sidebar/gestures.js','utf8'),isolated);
+const anchor=new HTMLAnchorElement();
+let stops=0;
+const click={button:0,isTrusted:true,shiftKey:true,composedPath:()=>[anchor],preventDefault(){stops++},stopImmediatePropagation(){}};
+for(const patch of [{isTrusted:false},{defaultPrevented:true},{shiftKey:false},{button:1},{metaKey:true},{ctrlKey:true}])
+    listener({...click,...patch});
+for(const href of ['data:text/plain,hi','https://u:p@example.org/','javascript:1','https://example.org/#id_token=x']){
+    anchor.href=href;listener(click);
+}
+assert.equal(stops,0);
+anchor.href=message.url;
+tabs[0].active=true;
+listener(click);listener({...click,altKey:true});
+await wait(25);
+assert.equal(stops,2);
+assert.equal(created.length,2);
+assert(created.every(t=>t.windowId===7&&t.splitWithTabId===3&&t.url===message.url));
+console.log('Trusted link gestures and sender validation passed');
+
+ordinary({...click,shiftKey:false});
+await wait(20);
+assert.deepEqual({...sent.at(-1)},{op:'pageLink',win:7,live:3,url:message.url});
+anchor.relList.contains=k=>k==='opener';
+ordinary({...click,shiftKey:false});
+assert.equal(stops,3);
+
+// A link injected by a page or intended to retain a browsing context stays
+// with the engine. Do not intercept downloads or button-like anchors.
+anchor.relList.contains=()=>false;
+for(const field of ['download','onclick','referrerpolicy']){
+    anchor.hasAttribute=k=>k==='href'||k===field;
+    ordinary({...click,shiftKey:false});
+}
+anchor.hasAttribute=k=>k==='href';
+for(const href of ['https://accounts.example.org/login','https://example.org/authorize','http://example.org/']){
+    anchor.href=href;
+    ordinary({...click,shiftKey:false});
+    listener(click);
+}
+assert.equal(stops,3);
+for(const flags of [{top:{}},{opener:{}}]){
+    let listeners=0;
+    const child={addEventListener(){listeners++}};
+    child.top=child;
+    Object.assign(child,flags);
+    runInNewContext(readFileSync('sidebar/gestures.js','utf8'),{...isolated,window:child});
+    assert.equal(listeners,0);
+}
+// Content script registration must not itself enable CSS changes.
+let grant=false, inject=0;
+chrome.storage={local:{get:async k=>({[k]:k==='styles'?[]:grant})}};
+chrome.permissions={contains:async()=>true};
+chrome.scripting={executeScript:async()=>{inject++}};
+const decorate=runInNewContext('decorate',ctx);
+await decorate(tabs[0]);
+assert.equal(inject,0);
+grant=true;
+await decorate(tabs[0]);
+assert.equal(inject,1);
+console.log('Opener, download, callback and independent Boost consent checks passed');

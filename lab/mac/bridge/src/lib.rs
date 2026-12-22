@@ -8,6 +8,7 @@ use cove_lab::*;
 #[cxx::bridge]
 mod bridge {
     extern "Rust" {
+        fn incoming_link(address: &str, source: &str);
         fn attach_panel(id: u32);
         fn detach_panel(id: u32);
         fn panel_geometry(
@@ -23,6 +24,7 @@ mod bridge {
         fn panel_mode(id: u32) -> u32;
         fn set_clock(id: u32, twelve: &str, twenty_four: &str, date: &str);
         fn render_fixture(id: u32, path: &str) -> bool;
+        fn panel_caret(id: u32) -> u64;
         fn panel_key(id: u32, text: &str, mods: u32) -> bool;
         fn take_panel_damage(id: u32) -> bool;
         fn take_menu_action(id: u32) -> u32;

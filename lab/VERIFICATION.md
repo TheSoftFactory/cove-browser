@@ -1,4 +1,4 @@
-# Cove Lab 0.3.1 checks
+# Cove Lab 0.3.2 checks
 
 Apple silicon Mac, macOS 27.3, pinned Chromium 159.0.8154.112. Local checks used disposable profiles, a loopback HTTP server, a sample extension and test-only links. The WebKit 0.4.2 profile and updater are separate.
 
@@ -20,19 +20,27 @@ The private window opened a page with ⌘L and a second tab with ⌘T. Clicking 
 
 ## GPUI and extensions
 
-The test pressed a pinned button in GPUI. The unpacked extension received the action and called the local test server. The extension list and the Easel editor were exercised in a separate instrumented window. Saving a board preserved one current-tab card and one freehand stroke. The pinned shortcuts use initials. Chromium still presents extension-owned popups, site permissions and the list used to manage pins.
+The test pressed a pinned button in GPUI. The unpacked extension received the action and called the local test server. The pinned shortcut showed the fixture’s PNG artwork. A second run with the reviewed local uBlock Origin Lite extension displayed its red shield, using its localized extension name. The extension icon loader checks file size, path components, PNG size and ambiguous names. A unique title match is required. No icon images are fetched over the network. Chromium still presents extension-owned popups, site permissions and the list used to manage pins.
 
 The tests use an instrumented copy of the host. Screenshot mode uses the software page compositor and GPUI Metal. The normal run uses GPU acceleration. No screenshot code or synthetic input driver ships in the app.
 
+## Link and input checks
+
+The instrumented window typed part of a loopback address through AppKit, displayed underlined Japanese marked text, committed a family emoji, deleted it with one Backspace and reached the intended URL. The test supplies marked text directly. It does not exercise a real keyboard layout, candidate menu or every input method. Rust tests also cover Shift selection, word movement, double-click, undo, redo, combined accents, flags and deletion.
+
+Shift-click opened a temporary split. The worker confirmed its split ID and temporary status. Escape closed it without a workspace tab or archive record. Option-Shift-click opened a persistent split with a workspace entry. An in-process macOS web event reached a test page and a new-tab link on it opened the expected destination. Neither the preferred browser nor personal tab contents were changed for this check. The tests do not establish how every sending application identifies itself or how cold launch behaves with only private windows.
+
+The isolated click listener has access to regular HTTP and HTTPS documents. The Node tests reject synthetic clicks, subframe messages, unexpected senders, private tabs, credentials, callback parameters and invalid schemes. These checks are not a general guarantee about website scripts or authentication.
+
 ## Other checks
 
-- The Rust workspace passed 46 tests. Formatting, Clippy with warnings denied, the Node adapter tests and Python lint checks passed. The adapter checks include preview promotion, private-tab filtering and window targeting.
+- The Rust workspace passed 50 tests. Formatting, Clippy with warnings denied, the Node adapter tests and Python lint checks passed. The adapter checks include preview promotion, private-tab filtering and window targeting.
 - The packaged browser ran an unpacked extension fixture and uBlock Origin Lite. The local test covered a worker, action metadata, tabs, content scripts, scripting, storage and dynamic request rules. It did not test automatic installation from the store.
 - A synthetic cookie was visible on reopening the original test profile and absent from a separate Work profile. The fixture uses temporary storage. This was not a real Keychain permission test.
 - The app passed strict signature validation before and after a ZIP round trip using the signing services on the build Mac.
 
 ## Limits
 
-The window integration depends on the pinned engine and macOS view hierarchy. These checks cover the configurations above. They do not establish behavior for every display, language, extension, login flow, media full-screen mode or engine upgrade. Work profiles still open separately. Peek is a temporary split. The experiment does not replicate every 0.4.2 link gesture, OS default-browser registration or update behavior.
+The window integration depends on the pinned engine and macOS view hierarchy. These checks cover the configurations above. They do not establish behavior for every display, language, extension, login flow, media full-screen mode or engine upgrade. Work profiles still open separately. Peek is a temporary split. The experiment still differs from 0.4.2 in preview presentation, direct launcher routing, site-specific link handling and updates. Extension popups and changing icon badges remain engine-specific. See the [benchmark notes](BENCHMARK-0.3.2.md).
 
 This build has a local signature. It has no Apple Developer ID, notarization or automatic security updates. Avoid sensitive accounts. No real passwords, passkeys or hardware keys were tested in this run. The prior WebKit sign-in results and earlier 0.2.0 performance measurements do not apply to this package.
