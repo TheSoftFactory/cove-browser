@@ -1,6 +1,6 @@
 # Cove Lab · Chromium and GPUI
 
-This experimental branch contains a [standalone Apple silicon prototype](lab/README.md) and [its benchmark results](lab/RESULTS.md). The instructions below describe the original 0.4.2 WebKit preview.
+This experimental branch contains a [single-window Chromium and GPUI experiment for Apple silicon](lab/README.md) and [its benchmark results](lab/RESULTS.md). The instructions below describe the original 0.4.2 WebKit preview.
 
 # Cove 0.4.2
 

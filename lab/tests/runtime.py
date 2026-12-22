@@ -105,7 +105,12 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
         if((await chrome.management.getAll()).some(x=>x.enabled&&x.name.includes('uBlock Origin Lite')))
             await send('ubol');
         const w=await chrome.windows.get(sender.tab.windowId);
-        if (w.left>=260) await send('layout');
+        for(let i=0;i<20;i++) {
+            const [size]=await chrome.scripting.executeScript({target:{tabId},func:()=>innerWidth});
+            const inset=w.width-size.result;
+            if(inset>=270 && inset<330) {await send('layout');break;}
+            await new Promise(done=>setTimeout(done,100));
+        }
         await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds:[1],addRules:[{
             id:1,action:{type:'block'},condition:{urlFilter:'ENDPOINTdeny',resourceTypes:['xmlhttprequest']}
         }]});
@@ -192,6 +197,7 @@ with (
         str(engine),
         "--user-data-dir=" + str(profile),
         "--load-extension=" + ",".join(map(str, load)),
+        "--use-mock-keychain",
         *flags,
         *opts,
     ]

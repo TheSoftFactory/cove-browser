@@ -1,18 +1,43 @@
 {
   "manifest_version": 3,
-  "name": "Cove sidebar",
-  "version": "0.1.0",
+  "name": "Cove workspace",
+  "version": "0.2.0",
   "description": "Connects regular tabs to the local native Cove sidebar.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuTgbqnw157D/NJjJan5Muoii8nDknoUtdupw/32fu54B7q44C+y1WiwtuO+pJ/y5uZYZPdVlQJqClZnex+kUbP8zF96UGAf0WrJlfxVMMHjGq1j1GP8wtRjD5bO4my1ABa8f044MPcnMQvbvcQCSCDVAEnxzLG5Rf6ZSStjwZwDuc/TIhSVdZLU0stYVEDXMF1GOk1WCLDVjj7MOhDdnA3Sm2ATauxvrMFCuibO8Xjh8t9YT14nnMjncymPxFR1spf5Tuid+TrUpi/UJD0Ow5sOKi8NIafoxhI1Gb10qRivRgpIGmJIHZ1kPAT4QLAg4we5cKVo9Be4PCXRld1HBNwIDAQAB",
   "permissions": [
     "tabs",
-    "nativeMessaging"
+    "nativeMessaging",
+    "scripting",
+    "storage",
+    "alarms"
   ],
   "incognito": "not_allowed",
   "background": {
     "service_worker": "worker.js"
   },
   "action": {
-    "default_title": "Show Cove sidebar"
+    "default_title": "Open Cove workspace"
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "commands": {
+    "tools": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Workspace tools"
+    },
+    "archive": {
+      "description": "Cove archive"
+    },
+    "command": {
+      "description": "Cove command bar"
+    },
+    "split": {
+      "description": "Toggle split view"
+    }
   }
 }

@@ -24,6 +24,29 @@ pub fn send(out: &mut impl Write, value: &Value) -> io::Result<()> {
     out.flush()
 }
 
+/// A large workspace can exceed Chromium's one MiB host-to-browser frame.
+/// Preserve UTF-8 boundaries by splitting the serialized bytes, not the text.
+#[allow(dead_code)]
+pub fn workspace(out: &mut impl Write, value: &Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    if bytes.len() <= LIMIT {
+        out.write_all(&(bytes.len() as u32).to_ne_bytes())?;
+        out.write_all(&bytes)?;
+        return out.flush();
+    }
+    if bytes.len() > 65 * LIMIT {
+        return Err(io::Error::other("Workspace exceeds transfer limit"));
+    }
+    let mut parts = bytes.chunks(480 * 1024).peekable();
+    while let Some(part) = parts.next() {
+        send(
+            out,
+            &serde_json::json!({"event":"part","value":hex::encode(part),"last":parts.peek().is_none()}),
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,6 +56,24 @@ mod tests {
             assert!(read(&mut (n as u32).to_ne_bytes().as_slice()).is_err());
         }
         assert!(read(&mut b"\x02\0\0\0xx".as_slice()).is_err());
+    }
+    #[test]
+    fn large_workspace_round_trip() {
+        let mut buf = Vec::new();
+        let page = serde_json::json!({"event":"update","value":"café".repeat(250000)});
+        workspace(&mut buf, &page).unwrap();
+        let mut src = buf.as_slice();
+        let mut joined = Vec::new();
+        loop {
+            let m = read(&mut src).unwrap();
+            assert_eq!(m["event"], "part");
+            joined.extend(hex::decode(m["value"].as_str().unwrap()).unwrap());
+            if m["last"] == true {
+                break;
+            }
+        }
+        assert!(src.is_empty());
+        assert_eq!(serde_json::from_slice::<Value>(&joined).unwrap(), page);
     }
     #[test]
     fn preserves_boundaries() {

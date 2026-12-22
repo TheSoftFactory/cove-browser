@@ -3,6 +3,7 @@
 import json
 import os
 import secrets
+import shutil
 import statistics
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
+from fixture import fixture
 from groups import members
 from metrics import detail
 
@@ -37,7 +39,7 @@ def tree(pid):
         try:
             name = child.name()
             role = (
-                "GPUI"
+                "Native bridge"
                 if name == "cove-lab"
                 else (
                     "Renderer"
@@ -93,12 +95,49 @@ def usage(start, end):
     }
 
 
+def sleep_fixture(sidebar, tmp, server):
+    """Exercise the panel's manual sleep action only in a throwaway test copy."""
+    ext = Path(tmp).resolve() / "sidebar"
+    shutil.copytree(sidebar, ext)
+    manifest = json.loads((ext / "manifest.json").read_bytes())
+    manifest["host_permissions"] = ["http://127.0.0.1/*"]
+    (ext / "manifest.json").write_text(json.dumps(manifest))
+    server.confirm = "/" + secrets.token_hex(24)
+    endpoint = "http://" + server.authority + server.confirm
+    with (ext / "worker.js").open("a") as worker:
+        worker.write(
+            """
+setTimeout(async()=>{
+    for(const t of [...current.values()].filter(canSleep))await command({op:'sleep',id:t.id});
+    await new Promise(done=>setTimeout(done,1000));
+    const pages=(await chrome.tabs.query({})).filter(normal);
+    await fetch('ENDPOINT/'+pages.length+'/'+pages.filter(t=>t.discarded).length);
+},71000);
+""".replace("ENDPOINT", endpoint)
+        )
+    return ext
+
+
+class TestServer(ThreadingHTTPServer):
+    request_queue_size = 32
+
+
 class Redirect(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
         s = self.server
+        if (
+            hasattr(s, "confirm")
+            and self.path.startswith(s.confirm + "/")
+            and self.headers.get("Host") == s.authority
+        ):
+            count, asleep = map(int, self.path.split("/")[-2:])
+            s.sleep_result = (count, asleep, time.monotonic())
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path not in s.routes or self.headers.get("Host") != s.authority:
             self.send_error(404)
             return
@@ -115,7 +154,7 @@ class Redirect(BaseHTTPRequestHandler):
 def probe(build):
     with (
         tempfile.TemporaryDirectory() as tmp,
-        ThreadingHTTPServer(("127.0.0.1", 0), Redirect) as web,
+        TestServer(("127.0.0.1", 0), Redirect) as web,
     ):
         web.hits = {}
         web.authority = "127.0.0.1:" + str(web.server_port)
@@ -136,8 +175,19 @@ def probe(build):
             else:
                 home = Path(tmp).resolve() / "data"
                 env = dict(os.environ, COVE_PROFILE=str(home), COVE_LAB_ROOT=str(home))
+                cmd = [app(build)]
+                if build == "lab":
+                    profile = home / "CoveChromiumLab2"
+                    env["COVE_WORKSPACE"] = str(profile / "CoveDesk")
+                    contents = Path(app(build)).parents[1]
+                    ext = None
+                    if "--sleep" in sys.argv:
+                        ext = sleep_fixture(contents / "Resources/sidebar", tmp, web)
+                    cmd = fixture(
+                        contents, profile, ext, control="--control" in sys.argv
+                    )
                 process = subprocess.Popen(
-                    [app(build)],
+                    cmd,
                     env=env,
                     stderr=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
@@ -157,7 +207,7 @@ def probe(build):
                     )
                 else:
                     subprocess.run(
-                        [app(build), *batch],
+                        [*cmd, *batch],
                         env=env,
                         stdout=subprocess.DEVNULL,
                         check=True,
@@ -181,6 +231,13 @@ def probe(build):
                 file=sys.stderr,
                 flush=True,
             )
+            if len(web.hits) != 10:
+                print(
+                    "Missing indices at 15 seconds",
+                    sorted(set(range(10)) - web.hits.keys()),
+                    file=sys.stderr,
+                    flush=True,
+                )
             wait_to(25)
             settled = [sample(pid)]
             titles = []
@@ -194,6 +251,8 @@ def probe(build):
             means = [mem(x)["rss_mib"] for x in settled]
             result = {
                 "build": build,
+                "control": "--control" in sys.argv,
+                "test_keychain": build == "lab",
                 "baseline": mem(b),
                 "base_cpu": usage(a, b),
                 "requested": len(web.hits),
@@ -222,6 +281,18 @@ def probe(build):
                     usage(late[j - 1], late[j])["total"] for j in range(1, len(late))
                 ]
                 result["late_rss_mib"] = [mem(s)["rss_mib"] for s in late]
+            if "--sleep" in sys.argv:
+                count, asleep, when = web.sleep_result
+                assert count == 10 and asleep > 0 and 55 < when - b[0] < 75
+                result["sleep"] = {
+                    "count": count,
+                    "discarded": asleep,
+                    "confirmed_s": round(when - b[0], 2),
+                    "cpu_75_115": usage(late[2], late[-1]),
+                    "memory_mib": statistics.median(
+                        r["footprint_mib"] for r in details[-5:]
+                    ),
+                }
             result["resources"] = details
             result["steady_host_cpu"] = usage(
                 settled[0], late[-1] if extended else settled[-1]
@@ -254,7 +325,11 @@ def probe(build):
                 # Only the disposable experiment's profile. Never open Safari or an existing profile database.
                 import sqlite3
 
-                src = home / "CoveChromiumLab" / "Default" / "History"
+                # Chromium may hold an exclusive lock. Only read after our test process exits.
+                process.terminate()
+                process.wait(15)
+                print("Redirects", sorted(web.hits), file=sys.stderr)
+                src = home / "CoveChromiumLab2" / "Default" / "History"
                 with sqlite3.connect(src.as_uri() + "?mode=ro", uri=True) as db:
                     result["titles"] = [
                         r[0][:120]
@@ -263,9 +338,9 @@ def probe(build):
                         )
                     ]
                 print("Test page titles", result["titles"], file=sys.stderr, flush=True)
-                assert all(r["footprint_roles"].get("GPUI") for r in details[3:7]), (
-                    "Missing native sidebar"
-                )
+                assert all(
+                    r["footprint_roles"].get("Native bridge") for r in details[3:7]
+                ), "Missing native messaging connection"
             assert len(web.hits) == 10
             print(json.dumps(result), flush=True)
         finally:
@@ -276,7 +351,15 @@ def probe(build):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in {"safari", "cove", "lab"}:
-        raise SystemExit("Usage: python3 bench.py [cove | lab | safari]")
+    if sys.argv[1:] not in (
+        ["safari"],
+        ["cove"],
+        ["lab"],
+        ["lab", "--control"],
+        ["lab", "--sleep"],
+    ):
+        raise SystemExit(
+            "Usage: python3 bench.py [cove | lab [--control | --sleep] | safari]"
+        )
     extended = True
     probe(sys.argv[1])

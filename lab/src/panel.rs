@@ -4,7 +4,7 @@ use gpui::{
     point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
-use std::{io, thread};
+use std::thread;
 
 const INK: u32 = 0x172e37;
 const PAPER: u32 = 0xecf3f1;
@@ -15,12 +15,15 @@ const HOVER: u32 = 0xd6e7e3;
 #[derive(PartialEq)]
 struct Tab {
     id: u32,
+    kind: String,
     title: String,
     site: String,
     listing: String,
     active: bool,
     pinned: bool,
     loading: bool,
+    sleep: bool,
+    discarded: bool,
 }
 impl Tab {
     fn parse(v: &Value) -> Option<Self> {
@@ -42,12 +45,15 @@ impl Tab {
         }
         Some(Self {
             id: u32::try_from(v["id"].as_u64()?).ok()?,
+            kind: name("kind"),
             title,
             site: name("site"),
             listing: name("listing"),
             active: v["active"] == true,
             pinned: v["pinned"] == true,
             loading: v["loading"] == true,
+            sleep: v["sleep"] == true,
+            discarded: v["discarded"] == true,
         })
     }
 }
@@ -55,8 +61,9 @@ impl Tab {
 struct Panel {
     tabs: Vec<Tab>,
     total: usize,
-    layout: Value,
-    positioned: bool,
+    library: bool,
+    confirm_sleep: Option<u32>,
+
     tx: async_channel::Sender<Value>,
 }
 
@@ -67,14 +74,19 @@ impl Panel {
         };
         let mut tabs: Vec<_> = rows.iter().take(800).filter_map(Tab::parse).collect();
         tabs.sort_by_key(|t| !t.pinned);
-        if !tabs.is_empty() && !self.positioned {
-            self.positioned = true;
-            let _ = self.tx.try_send(self.layout.clone());
-        }
         let total = state["total"].as_u64().unwrap_or(tabs.len() as u64) as usize;
-        if tabs != self.tabs || self.total != total {
+        let library = state["library"] == true;
+        if tabs != self.tabs || self.total != total || self.library != library {
+            self.library = library;
+            if !tabs
+                .iter()
+                .any(|t| Some(t.id) == self.confirm_sleep && t.sleep)
+            {
+                self.confirm_sleep = None;
+            }
             self.tabs = tabs;
             self.total = total;
+            crate::changed();
             cx.notify();
         }
     }
@@ -102,10 +114,21 @@ impl Panel {
             })
     }
 
-    fn row(&self, t: &Tab) -> impl IntoElement {
+    fn row(&self, t: &Tab, cx: &mut Context<Self>) -> impl IntoElement {
         let id = t.id;
         let tx = self.tx.clone();
-        let symbol = if t.loading {
+        let op = match t.kind.as_str() {
+            "space" => "space",
+            "saved" => "saved",
+            _ => "select",
+        };
+        let symbol = if op == "space" {
+            "◈".into()
+        } else if op == "saved" {
+            "↗".into()
+        } else if t.discarded {
+            "z".into()
+        } else if t.loading {
             "·".into()
         } else {
             t.site
@@ -165,22 +188,47 @@ impl Panel {
                                     .truncate()
                                     .text_color(rgb(MUTED))
                                     .text_size(px(11.))
-                                    .child(t.site.clone()),
+                                    .child(if t.discarded {
+                                        format!("Sleeping · {}", t.site)
+                                    } else {
+                                        t.site.clone()
+                                    }),
                             ),
                     )
                     .on_click(move |_, _, _| {
-                        let _ = tx.try_send(json!({"op":"select","id":id}));
+                        let _ = tx.try_send(json!({"op":op,"id":id}));
                     }),
             )
-            .child(self.button(if t.pinned { "★" } else { "☆" }, "pin", id))
-            .child(self.button("×", "close", id))
+            .when(t.sleep, |row| {
+                row.child(
+                    div()
+                        .id(("rest", id as usize))
+                        .px(px(6.))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .text_color(rgb(MUTED))
+                        .hover(|d| d.bg(rgb(HOVER)))
+                        .child("Zz")
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            p.confirm_sleep = Some(id);
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!self.library, |r| {
+                r.child(self.button(if t.pinned { "★" } else { "☆" }, "pin", id))
+                    .child(self.button("×", "close", id))
+            })
     }
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::TABS.store(self.tabs.len(), std::sync::atomic::Ordering::Relaxed);
         let caption = if self.total > self.tabs.len() {
             format!("FIRST {} OF {}", self.tabs.len(), self.total)
+        } else if self.library {
+            String::from("SPACES & SAVED TABS")
         } else {
             format!("OPEN TABS     {}", self.tabs.len())
         };
@@ -214,6 +262,21 @@ impl Render for Panel {
                     ),
             )
             .child(self.button("＋   New tab", "new", 0))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(self.button("Workspace", "desk", 0))
+                    .child(self.button("Save tab", "save", 0))
+                    .child(self.button("Split", "split", 0)),
+            )
+            .child(
+                div().flex().justify_between()
+                    .child(self.button(if self.library {"Live tabs"} else {"Spaces"}, "library", 0))
+                    .child(self.button("Tools", "tools", 0))
+                    .child(self.button("Archive", "archive", 0))
+
+            )
             .when_some(
                 self.tabs.iter().find(|t| t.active && !t.listing.is_empty()),
                 |s, t| {
@@ -244,10 +307,23 @@ impl Render for Panel {
                     .text_size(px(11.))
                     .text_color(rgb(MUTED))
                     .child(caption)
-                    .when_some(self.tabs.iter().find(|t| t.active), |s, t| {
+                    .when_some(self.tabs.iter().find(|t| !self.library && t.active), |s, t| {
                         s.child(self.button("↻", "reload", t.id))
                     }),
             )
+            .when_some(self.tabs.iter().find(|t|Some(t.id)==self.confirm_sleep && t.sleep),|s,t|{
+                let id=t.id;
+                s.child(div().flex().flex_col().rounded(px(8.)).bg(rgb(0xffffff)).p_2().gap_1().text_size(px(12.))
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(format!("Sleep {}?",t.title)))
+                    .child("This frees memory. Unsaved changes may be lost when the page reloads.")
+                    .child(div().flex().justify_between()
+                        .child(div().id("cancel").cursor_pointer().p_1().child("Cancel").on_click(cx.listener(|p,_,_,cx|{p.confirm_sleep=None;cx.notify()})))
+                        .child(div().id("confirm").cursor_pointer().p_1().text_color(rgb(TEAL)).child("Sleep tab").on_click(cx.listener(move|p,_,_,cx|{
+                            p.confirm_sleep=None;
+                            let _=p.tx.try_send(json!({"op":"sleep","id":id}));
+                            cx.notify()
+                        })))))
+            })
             .child(
                 div()
                     .id("tabs")
@@ -259,7 +335,7 @@ impl Render for Panel {
                     .children(
                         self.tabs
                             .iter()
-                            .map(|tab| div().flex_none().child(self.row(tab))),
+                            .map(|tab| div().flex_none().child(self.row(tab,cx))),
                     ),
             )
             .child(
@@ -289,83 +365,85 @@ impl Render for Panel {
     }
 }
 
-pub fn run() {
+pub fn run() -> gpui::ApplicationHandle {
     let (tx, output) = async_channel::bounded(128);
     let (input, rx) = async_channel::bounded(8);
+    let path = std::env::var_os("COVE_PANEL_SOCKET").expect("missing browser channel");
     thread::spawn(move || {
-        let mut stdout = io::stdout().lock();
-        while let Ok(value) = output.recv_blocking() {
-            if wire::send(&mut stdout, &value).is_err() {
-                break;
-            }
-        }
-    });
-    thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
-        while let Ok(value) = wire::read(&mut stdin) {
-            if input.send_blocking(value).is_err() {
-                break;
-            }
-        }
-    });
-    gpui_platform::application().run(move |cx: &mut App| {
-        let Some(screen) = cx.primary_display() else {
-            cx.quit();
+        let Ok(listener) = std::os::unix::net::UnixListener::bind(path) else {
             return;
         };
-        let visible = screen.visible_bounds();
-        let width = if visible.size.width < px(1220.) {
-            268.
-        } else {
-            292.
-        };
-        let bounds = Bounds::new(
-            visible.origin + point(px(8.), px(8.)),
-            size(px(width), visible.size.height - px(16.)),
-        );
-        let layout = json!({
-            "op":"layout",
-            "left":f32::from(visible.origin.x) as i32 + width as i32 + 16,
-            "top":f32::from(visible.origin.y) as i32 + 8,
-            "width":f32::from(visible.size.width) as i32 - width as i32 - 24,
-            "height":f32::from(visible.size.height) as i32 - 16
-        });
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Cove Lab".into()),
-                ..Default::default()
-            }),
-            window_min_size: Some(size(px(264.), px(360.))),
-            focus: false,
-            ..Default::default()
-        };
-        cx.open_window(options, move |_, cx| {
-            cx.new(move |cx| {
-                cx.spawn(async move |this, cx| {
-                    while let Ok(state) = rx.recv().await {
-                        if this
-                            .update(cx, |p: &mut Panel, cx| p.handle(state, cx))
-                            .is_err()
-                        {
-                            return;
+        for peer in listener.incoming().flatten() {
+            let Ok(mut sender) = peer.try_clone() else {
+                continue;
+            };
+            let output = output.clone();
+            let mut peer = peer;
+            let input = input.clone();
+            let (done, closed) = async_channel::bounded::<()>(1);
+            let writer = thread::spawn(move || {
+                use futures::{FutureExt, executor::block_on, select};
+                block_on(async move {
+                    loop {
+                        select! {
+                            _=closed.recv().fuse()=>break,
+                            value=output.recv().fuse()=>{
+                                let Ok(value)=value else{break};
+                                if wire::send(&mut sender,&value).is_err(){break}
+                            }
                         }
                     }
-                    cx.update(|app| app.quit());
-                })
-                .detach();
-                Panel {
-                    tabs: Vec::new(),
-                    total: 0,
-                    layout,
-                    positioned: false,
-                    tx,
+                });
+            });
+            while let Ok(value) = wire::read(&mut peer) {
+                if input.send_blocking(value).is_err() {
+                    return;
                 }
-            })
-        })
-        .detach_and_log_err(cx);
+            }
+            done.close();
+            let _ = writer.join();
+        }
     });
+    let platform = crate::host::Embedded(gpui_platform::current_platform(false));
+    gpui::Application::new_inaccessible(std::rc::Rc::new(platform)).run_embedded(
+        move |cx: &mut App| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(284.), px(720.)));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Cove native controls".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                show: false,
+                focus: false,
+                ..Default::default()
+            };
+            cx.open_window(options, move |_, cx| {
+                cx.new(move |cx| {
+                    cx.spawn(async move |this, cx| {
+                        while let Ok(state) = rx.recv().await {
+                            if this
+                                .update(cx, |p: &mut Panel, cx| p.handle(state, cx))
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
+                    Panel {
+                        tabs: Vec::new(),
+                        total: 0,
+                        library: false,
+                        confirm_sleep: None,
+                        tx,
+                    }
+                })
+            })
+            .detach_and_log_err(cx);
+        },
+    )
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
-// No page injection, external messaging, remote code or host permissions.
-let port, timer, generation=0, current=new Map(), front;
+// No external messaging or remote code. Boosts use optional permissions only.
+let port, timer, generation=0, current=new Map(), front, previous;
+let library;
 const clean=s=>String(s||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,96);
 
 // On-demand package downloads only. No web store cookies or arbitrary URLs go to the panel.
@@ -11,6 +12,10 @@ function listing(address) {
     } catch { return ''; }
 }
 
+function canSleep(t) {
+    return t && !t.active && !t.incognito && !t.pinned && !t.audible && !t.discarded &&
+        t.autoDiscardable && t.status==='complete' && !(t.splitViewId>=0) && /^https?:\/\//.test(t.url);
+}
 async function refresh() {
     const ticket=++generation;
     const tabs=await chrome.tabs.query({windowType:'normal'});
@@ -22,26 +27,33 @@ async function refresh() {
         let site='';
         try { site=new URL(t.url).hostname.slice(0,80); } catch {}
         return {id:t.id,title:clean(t.title),site,active:!!t.active && t.windowId===front,
-            listing:listing(t.url),pinned:!!t.pinned,loading:t.status==='loading'};
+            listing:listing(t.url),pinned:!!t.pinned,sleep:!!canSleep(t),discarded:!!t.discarded,loading:t.status==='loading'};
     });
-    port.postMessage({tabs:compact,total:visible.length});
+    const snapshot=library || {tabs:compact,total:visible.length};
+    const key=JSON.stringify(snapshot);
+    if(key!==previous) {port.postMessage(snapshot);previous=key;}
 }
 
 function schedule() {
     if (!port || timer) return;
-    timer=setTimeout(()=>{ timer=null; void refresh(); },50);
+    timer=setTimeout(()=>{ timer=null; void refresh(); },120);
 }
 
 const pages={store:'https://chromewebstore.google.com/category/extensions',extensions:'chrome://extensions/',history:'chrome://history/',
-    bookmarks:'chrome://bookmarks/',downloads:'chrome://downloads/',settings:'chrome://settings/'};
+    bookmarks:'chrome://bookmarks/',downloads:'chrome://downloads/',settings:'chrome://settings/',performance:'chrome://settings/performance'};
 async function command(msg) {
     if(!msg || typeof msg.op!=='string') return;
     try {
-        if(msg.op==='layout' && front!==undefined) {
-            const {left,top,width,height}=msg;
-            if([left,top,width,height].every(n=>Number.isInteger(n)&&Math.abs(n)<32000)
-                && width>=540 && height>=320)
-                await chrome.windows.update(front,{left,top,width,height});
+        if (msg.op==='library') {
+            if(library) {library=null; schedule();}
+            else {library={tabs:[],library:true,total:0}; native().postMessage({op:'ready'});}
+        } else if(msg.op==='saved' || msg.op==='space') {
+            if(!library?.tabs.some(t=>t.id===msg.id && t.kind===msg.op))return;
+            if(msg.op==='saved'){library=null;schedule();}
+            native().postMessage({op:msg.op==='space'?'space':'select',id:msg.id});
+        } else if(['desk','save','split','tools','archive'].includes(msg.op)) {
+            library=null;schedule();
+            await workspace(msg.op);
         } else if(msg.op==='new' || Object.hasOwn(pages,msg.op)) {
             const options=front===undefined ? {} : {windowId:front};
             if (msg.op!=='new') options.url=pages[msg.op];
@@ -60,6 +72,12 @@ async function command(msg) {
                 const url='https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3'
                     +'&prodversion=159.0.8154.112&x='+encodeURIComponent('id='+key+'&installsource=ondemand&uc');
                 await chrome.tabs.create({windowId:t.windowId,url});
+                break;
+            }
+            case 'sleep': {
+                if(!canSleep(t))return;
+                const live=await chrome.tabs.get(t.id);
+                if(canSleep(live) && live.url===t.url) await chrome.tabs.discard(t.id);
                 break;
             }
             case 'select':
@@ -81,13 +99,19 @@ function connect() {
         void chrome.runtime.lastError;
         port=null;
         current.clear();
+        previous=undefined;
     });
     void refresh();
 }
-for(const event of [chrome.tabs.onCreated,chrome.tabs.onActivated,chrome.tabs.onUpdated,
+for(const event of [chrome.tabs.onCreated,chrome.tabs.onActivated,
         chrome.tabs.onRemoved,chrome.tabs.onMoved,chrome.tabs.onAttached]) event.addListener(schedule);
+chrome.tabs.onUpdated.addListener((_id,change)=>{
+    if(['url','title','status','pinned','discarded','audible','autoDiscardable','splitViewId'].some(k=>k in change))schedule();
+});
 chrome.windows.onFocusChanged.addListener(id=>{ if(id>=0) {front=id; schedule();} });
-chrome.action.onClicked.addListener(connect);
+chrome.action.onClicked.addListener(()=>workspace('desk'));
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 connect();
+
+if (typeof importScripts === "function") importScripts("workspace-worker.js");

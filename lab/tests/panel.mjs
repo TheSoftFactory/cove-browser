@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createHash} from 'node:crypto';
 const manifest=JSON.parse(readFileSync('sidebar/manifest.json'));
-assert.deepEqual(manifest.permissions.sort(),['nativeMessaging','tabs']);
+assert.deepEqual(manifest.permissions.sort(),['alarms','nativeMessaging','scripting','storage','tabs']);
 assert.equal(manifest.host_permissions,undefined);
 const id = createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex')
     .slice(0,32).replace(/./g, x => String.fromCharCode(97+parseInt(x,16)));
@@ -63,3 +63,45 @@ const endpoint=new URL(actions.at(-1)[1].url);
 assert.equal(endpoint.origin,'https://clients2.google.com');
 assert.equal(endpoint.searchParams.get('x'),'id='+example+'&installsource=ondemand&uc');
 console.log('On-demand download, wrong ID and stale page checks passed');
+
+const resting={id:77,windowId:7,url:'https://example.org/',autoDiscardable:true,status:'complete',splitViewId:-1};
+for(const patch of [{active:true},{incognito:true},{audible:true},{pinned:true},{autoDiscardable:false},
+        {status:'loading'},{url:'chrome://settings/'},{discarded:true},{splitViewId:9}]) {
+    assert(!ctx.canSleep({...resting,...patch}));
+}
+chrome.tabs.query=async()=>[resting];
+chrome.tabs.get=async()=>({...resting,active:true});
+chrome.tabs.discard=ops.discard;
+await ctx.refresh();
+const baseline=actions.length;
+await port.onMessage.fn({op:'sleep',id:77});
+assert.equal(actions.length,baseline);
+chrome.tabs.get=async()=>resting;
+await port.onMessage.fn({op:'sleep',id:77});
+assert.deepEqual(actions.at(-1),['discard',77]);
+const count=sent.length;
+await ctx.refresh();
+assert.equal(sent.length,count);
+console.log('Sleep safeguards and unchanged snapshot suppression passed');
+
+const listeners=()=>({addListener(){ }});
+chrome.runtime.getURL=s=>'chrome-extension://'+id+'/'+s;
+chrome.runtime.onConnect=event();
+chrome.runtime.id=id;
+chrome.commands={onCommand:listeners()};
+chrome.alarms={onAlarm:listeners()};
+runInNewContext(readFileSync('sidebar/workspace-worker.js','utf8'),ctx);
+const shelf=ctx.shelf({id:4,s:{current:1,profiles:[{id:0,name:'First'}],
+    spaces:[{id:1,name:'Personal',profile:0,folders:[{id:3,name:'Books'}]}],
+    tabs:[{id:4,title:'Reading',space:1,folder:3,url:'https://example.org/?sensitive=1'},
+        {id:8,title:'Elsewhere',space:2}]}});
+assert.equal(shelf.tabs.length,2);
+assert.equal(shelf.tabs[1].site,'Books');
+assert(!JSON.stringify(shelf).includes('sensitive'));
+for(const patch of [{url:'https://example.org/'},{frameId:1},{id:'wrong'},{tab:{incognito:true}}]){
+    let rejected=false;
+    chrome.runtime.onConnect.fn({name:'workspace',sender:{id,url:chrome.runtime.getURL('workspace.html'),
+        frameId:0,tab:{},...patch},disconnect(){rejected=true}});
+    assert(rejected);
+}
+console.log('Saved tab filtering and workspace sender checks passed');

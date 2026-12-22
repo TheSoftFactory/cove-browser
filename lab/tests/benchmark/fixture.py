@@ -1,0 +1,39 @@
+"""A fresh disposable browser only. Never use this test configuration for real data."""
+
+import json
+import re
+from pathlib import Path
+
+
+def fixture(contents, home, sidebar=None, control=False):
+    # Test exactly the lab's embedded build. No reads of a personal keychain.
+    if (home / "Local State").exists():
+        raise ValueError("This test requires an empty temporary directory")
+    source = (Path(__file__).resolve().parents[2] / "src/main.rs").read_text()
+    flags = re.findall(
+        r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
+    )
+    if control:
+        flags = [
+            f.replace(",SpareRendererForSitePerProcess,Prerender2", "")
+            for f in flags
+            if not f.startswith("--js-flags=")
+        ]
+    hosts = home / "NativeMessagingHosts"
+    hosts.mkdir(parents=True, mode=0o700)
+    for name, exe in [("org.cove.panel", "cove-lab"), ("org.cove.desk", "cove-desk")]:
+        host = {
+            "name": name,
+            "description": "Cove test",
+            "type": "stdio",
+            "path": str(contents / "MacOS" / exe),
+            "allowed_origins": ["chrome-extension://opjciplnnhjcihlmfbhacgfiaelhilck/"],
+        }
+        (hosts / (name + ".json")).write_text(json.dumps(host))
+    return [
+        str(contents / "Helpers/Chromium.app/Contents/MacOS/Chromium"),
+        "--user-data-dir=" + str(home),
+        "--load-extension=" + str(sidebar or contents / "Resources/sidebar"),
+        "--use-mock-keychain",
+        *flags,
+    ]
