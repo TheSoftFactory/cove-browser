@@ -1,12 +1,14 @@
-# Cove 0.4.1
+# Cove 0.4.2
 
-**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.1/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.1)
+**[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.2/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.2)
 
 This preview requires an Apple silicon Mac and macOS 14 or later. Unzip the download, move **Cove.app** to Applications and open it. The Mac app uses the hardened runtime, is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s safety guidance](https://support.apple.com/en-us/102445) before deciding whether to open it. Windows and Linux users can [build from source](#build-and-change-it).
 
 Cove is an independent, MIT-licensed desktop browser inspired by Arc. No account, sign-in service or telemetry is required. This is an early release for testing and contributions. Keep an established, updated browser for sensitive work. Use test accounts to evaluate sign-in flows. Read the [0.4.1 security review](SECURITY-REVIEW.md) and [sign-in limits](SECURITY.md).
 
 Rust owns the windows, tabs, rules, native webviews and local data. Each page uses WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux. The controls are bundled HTML, CSS and JavaScript in a separate local webview. The app has no Electron, Node runtime or local server.
+
+**New in 0.4.2** · Cove opens groups of links together and keeps background tabs off the Mac window until you select them. Both sides of a split stay visible. WebKit can pause work in hidden tabs. Read the [ten-tab measurements and limitations](PERFORMANCE.md#experiment-5--background-page-views-on-macos).
 
 ![Cove start page on macOS](Preview.png)
 
@@ -134,7 +136,7 @@ If you use 0.2.x or earlier, install this version manually once. Official instal
 
 ## Updating from 0.2.x
 
-Quit the previous version before opening 0.4.1. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
+Quit the previous version before opening 0.4.2. The same workspace is used. Before updating, keep a private backup if you need to recover old URLs. During migration, HTTP links outside loopback upgrade to HTTPS. Recognized callback URLs are reduced to the site root in saved tabs. History entries and routing rules containing recognized credentials are removed. The prior backup in the workspace is replaced. Existing exports, externally synced snapshots and browser-engine caches are outside this migration.
 
 ## Local data and limits
 

@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "cove-browser"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chacha20poly1305",
  "dirs 6.0.0",
