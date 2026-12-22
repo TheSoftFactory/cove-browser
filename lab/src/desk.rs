@@ -4,7 +4,14 @@ use crate::model::*;
 use crate::workspace::*;
 use crate::{import, profile, security, wire};
 use serde_json::{Value, json};
-use std::{error::Error, fs, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fs,
+    time::Instant,
+};
+#[path = "session.rs"]
+mod session;
 
 #[rustfmt::skip]
 #[path = "../../src/relay.rs"]
@@ -16,6 +23,11 @@ struct Desk {
     pending: Option<import::Import>,
     relay: Option<relay::Relay>,
     events: Vec<Value>,
+    links: HashMap<Id, Id>,
+    windows: Vec<Value>,
+    live: Vec<Value>,
+    selected_window: Id,
+    clock: bool,
 }
 
 impl Desk {
@@ -27,6 +39,11 @@ impl Desk {
             pending: None,
             relay: None,
             events: Vec::new(),
+            links: HashMap::new(),
+            windows: Vec::new(),
+            live: Vec::new(),
+            selected_window: 0,
+            clock: false,
         })
     }
     fn js(&mut self, event: &str, payload: impl serde::Serialize) {
@@ -39,16 +56,13 @@ impl Desk {
         self.session.active()
     }
     fn render(&mut self) {
-        let protected: Vec<_> = self
-            .session
-            .tabs
-            .iter()
-            .filter(|t| security::transient(&t.url))
-            .map(|t| t.id)
-            .collect();
-        let value = json!({"s":self.session,"protected":protected,"id":self.active(),"second":0,
-            "loading":[],"back":false,"forward":false,"mac":true,"windows":false,
-            "addons":{"items":[],"native":[]},"paired":self.relay.is_some()});
+        let clock = self.session.hours > 0 || self.relay.is_some();
+        if self.clock != clock {
+            self.clock = clock;
+            self.js("clock", clock);
+        }
+        let value = json!({"s":self.session,"live":self.live,"windows":self.windows,
+           "id":self.active(),"paired":self.relay.is_some()});
         self.js("update", value);
     }
     fn sync(&mut self) {
@@ -95,12 +109,65 @@ impl Desk {
         let theme = (v["theme"].as_u64().unwrap_or_default() % 6) as usize;
         let name = label(text);
         match op {
+            "browser" => {
+                let op = v["action"].as_str().unwrap_or_default();
+                let live = v["live"].as_u64().unwrap_or(0);
+                if !matches!(
+                    op,
+                    "new"
+                        | "window"
+                        | "private"
+                        | "store"
+                        | "extensions"
+                        | "history"
+                        | "bookmarks"
+                        | "downloads"
+                        | "privacy"
+                        | "settings"
+                        | "performance"
+                        | "select"
+                        | "close"
+                        | "reload"
+                        | "back"
+                        | "forward"
+                        | "split"
+                        | "sleep"
+                        | "package"
+                        | "zoom"
+                ) {
+                    return Err("Unknown browser control".into());
+                }
+                let tab = self.live.iter().find(|t| t["id"] == live);
+                let url = tab.map(|t| &t["url"]);
+                self.js("browser",json!({"op":op,"win":self.selected_window,"live":live,"url":url,"listing":v["listing"],"zoom":val.clamp(30,300)}));
+                return Ok(());
+            }
             "ready" => {
                 self.session.expire(now(), 0);
             }
             "tick" => {
                 let old = self.session.tabs.len();
-                self.session.expire(now(), 0);
+                // Only dormant tabs are eligible for automatic archival. Live pages may have unsaved work.
+                let now = now();
+                if self.session.hours > 0 {
+                    let age = self.session.hours.saturating_mul(3600);
+                    let open: HashSet<_> = self.links.values().copied().collect();
+                    let expired: Vec<_> = self
+                        .session
+                        .tabs
+                        .iter()
+                        .filter(|t| {
+                            t.pin.is_none()
+                                && t.id != self.active()
+                                && !open.contains(&t.id)
+                                && now.saturating_sub(t.touched) >= age
+                        })
+                        .map(|t| t.id)
+                        .collect();
+                    for id in expired {
+                        self.session.close(id)
+                    }
+                }
                 if let Some(relay) = self.relay.as_mut().filter(|r| r.due()) {
                     let before = relay.status();
                     relay.update(&self.session)?;
@@ -114,31 +181,21 @@ impl Desk {
                 }
             }
             "drag" | "maximize" | "overlay" => return Ok(()),
+            "pin" | "favorite" | "unpin" => {
+                let t = self.session.tab(id).ok_or("Tab no longer available")?;
+                let pin = op == "favorite" || (op == "pin" && t.pin.is_none());
+                let space = if op == "favorite" {
+                    0
+                } else if t.space == 0 {
+                    cur
+                } else {
+                    t.space
+                };
+                self.session.place(id, space, 0, pin, 0);
+                self.reflect_pin(id);
+            }
             "capture" => {
-                if self.session.profile_for(cur) != 0 {
-                    return Err("Select a Space using the Personal profile first".into());
-                }
-                let url = web(text).ok_or("Choose a web page")?;
-                if security::transient(&url) {
-                    return Err("Sign-in links cannot be saved".into());
-                }
-                let found = self
-                    .session
-                    .tabs
-                    .iter()
-                    .find(|t| t.space == cur && t.url == url)
-                    .map(|t| t.id);
-                let id = found.unwrap_or_else(|| self.session.insert(cur, "", &url, 0, false));
-                if let Some(t) = self.session.tab_mut(id) {
-                    let title = label(v["title"].as_str().unwrap_or_default());
-                    if !title.is_empty() && !security::transient(&title) {
-                        t.title = title;
-                    }
-                }
-                self.session.select(id);
-                if let Some(live) = v["live"].as_u64() {
-                    self.js("linked", json!({"id":id,"live":live}));
-                }
+                self.save_page(cur, text, v["title"].as_str().unwrap_or_default())?;
             }
             "navigate" => {
                 let url = resolve(text, &self.session.engine)?;
@@ -160,9 +217,16 @@ impl Desk {
                 if matches!(mode, "private" | "peek" | "little") || security::transient(&url) {
                     return self.send_url(url, space, mode, 0);
                 }
-                let target = if mode == "address" && self.active() != 0 {
-                    let current = self.active();
-                    self.session.tab_mut(current).unwrap().url = url.clone();
+                let edited = self
+                    .live
+                    .iter()
+                    .find(|t| t["win"] == self.selected_window && t["active"] == true)
+                    .and_then(|t| t["local"].as_u64());
+                let target = if mode == "address"
+                    && let Some(current) = edited
+                    && let Some(tab) = self.session.tab_mut(current)
+                {
+                    tab.url = url.clone();
                     current
                 } else {
                     self.session.insert(space, "", &url, 0, false)
@@ -216,13 +280,24 @@ impl Desk {
                     t.name = name;
                 }
             }
-            "place" => self.session.place(
-                id,
-                v["space"].as_u64().unwrap_or(cur),
-                val,
-                v["pin"] == true,
-                v["before"].as_u64().unwrap_or(0),
-            ),
+            "place" => {
+                let space = v["space"].as_u64().unwrap_or(cur);
+                let crossing = self.session.tab(id).is_some_and(|t| {
+                    self.session.profile_for(t.space) != self.session.profile_for(space)
+                });
+                self.session.place(
+                    id,
+                    v["space"].as_u64().unwrap_or(cur),
+                    val,
+                    v["pin"] == true,
+                    v["before"].as_u64().unwrap_or(0),
+                );
+                if crossing {
+                    self.js("closeLink", id)
+                } else {
+                    self.reflect_pin(id)
+                }
+            }
             "clear" => {
                 let ids: Vec<_> = self
                     .session
@@ -237,7 +312,13 @@ impl Desk {
                 }
             }
             "restore" => {
-                self.session.restore(id);
+                if self.session.archive.iter().any(|t| id == 0 || t.id == id) {
+                    self.session.restore(id);
+                    let target = self.active();
+                    if let Some(t) = self.session.tab(target) {
+                        self.send_url(t.url.clone(), self.session.current, "select", target)?;
+                    }
+                }
             }
             "empty" => self.session.archive.clear(),
             "space" => {
@@ -471,8 +552,13 @@ impl Desk {
                     self.session.identity(new).ok_or("Unknown profile")?;
                     if new != profile {
                         self.session.reset_shared();
+                        let mut closing = vec![];
                         for tab in self.session.tabs.iter_mut().filter(|t| t.space == cur) {
                             security::redact_tab(tab);
+                            closing.push(tab.id);
+                        }
+                        for tab in closing {
+                            self.js("closeLink", tab);
                         }
                         let room = self
                             .session
@@ -487,6 +573,10 @@ impl Desk {
                 refresh = "profiles";
             }
             "saveBoost" => {
+                if profile != 0 {
+                    return Err("Edit Boosts inside the matching profile's browser".into());
+                }
+
                 let host = url::Url::parse(
                     &self
                         .session
@@ -630,25 +720,7 @@ impl Desk {
     }
 }
 
-pub fn serve(root: std::path::PathBuf) -> Result<(), Box<dyn Error>> {
-    let mut desk = Desk::open(root)?;
-    let mut input = std::io::stdin().lock();
-    let mut out = std::io::stdout().lock();
-    while let Ok(value) = wire::read(&mut input) {
-        if let Err(err) = desk.command(value) {
-            desk.info(err.to_string());
-        }
-        for event in desk.events.drain(..) {
-            if let Err(err) = wire::workspace(&mut out, &event) {
-                wire::send(
-                    &mut out,
-                    &json!({"event":"toast","value":format!("Workspace message failed · {err}")}),
-                )?;
-            }
-        }
-    }
-    Ok(())
-}
+pub use session::serve;
 
 #[cfg(test)]
 mod tests {

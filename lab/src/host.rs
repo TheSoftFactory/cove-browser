@@ -20,7 +20,33 @@ impl Platform for Embedded {
         self.0.foreground_executor()
     }
     fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
-        self.0.text_system()
+        let t = self.0.text_system();
+        #[cfg(feature = "visual-test")]
+        for family in [".SystemUIFont", "Helvetica Neue"] {
+            if let Ok(font_id) = t.font_id(&font(family))
+                && let Some(glyph_id) = t.glyph_for_char(font_id, 'M')
+            {
+                for is_emoji in [false, true] {
+                    let params = RenderGlyphParams {
+                        font_id,
+                        glyph_id,
+                        font_size: px(20.),
+                        subpixel_variant: point(0, 0),
+                        scale_factor: 1.,
+                        is_emoji,
+                        subpixel_rendering: false,
+                        dilation: 0,
+                    };
+                    let bounds = t.glyph_raster_bounds(&params).unwrap();
+                    let (_, bitmap) = t.rasterize_glyph(&params, bounds).unwrap();
+                    eprintln!(
+                        "COVE font {family} {font_id:?} glyph={glyph_id:?} rgba={is_emoji} coverage={}",
+                        bitmap.iter().filter(|u| **u > 0).count()
+                    );
+                }
+            }
+        }
+        t
     }
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         on_finish_launching()

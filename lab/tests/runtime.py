@@ -8,6 +8,7 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -108,7 +109,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
         for(let i=0;i<20;i++) {
             const [size]=await chrome.scripting.executeScript({target:{tabId},func:()=>innerWidth});
             const inset=w.width-size.result;
-            if(inset>=270 && inset<330) {await send('layout');break;}
+            if(inset>=245 && inset<280) {await send('layout');break;}
             await new Promise(done=>setTimeout(done,100));
         }
         await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds:[1],addRules:[{
@@ -202,7 +203,12 @@ with (
         *opts,
     ]
     with (tmp / "output").open("wb") as out:
-        p = subprocess.Popen(cmd, stderr=out, stdout=out)
+        p = subprocess.Popen(
+            cmd,
+            stderr=out,
+            stdout=out,
+            env=dict(os.environ, COVE_WORKSPACE=str(tmp / "desk")),
+        )
         try:
             time.sleep(4)
             assert p.poll() is None

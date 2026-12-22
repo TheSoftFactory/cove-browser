@@ -104,45 +104,20 @@ fn install_host(data: &Path, exe: &Path) -> io::Result<()> {
     let mut f = fs::File::create_new(&tmp)?;
     serde_json::to_writer(&mut f, &host)?;
     fs::rename(tmp, hosts.join("org.cove.panel.json"))?;
-    let desk = json!({"name":"org.cove.desk","description":"Cove workspace","path":exe.with_file_name("cove-desk"),
-        "type":"stdio","allowed_origins":[ORIGIN]});
-    profile::atomic(
-        &hosts.join("org.cove.desk.json"),
-        &serde_json::to_vec(&desk)?,
-    )
+    Ok(())
 }
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == ORIGIN) {
-        if env::current_exe()?
-            .file_name()
-            .is_some_and(|n| n == "cove-desk")
-        {
-            let root = env::var_os("COVE_WORKSPACE")
-                .ok_or_else(|| io::Error::other("Missing lab directory"))?;
-            return desk::serve(root.into()).map_err(|e| io::Error::other(e.to_string()));
-        }
+        let root = env::var_os("COVE_WORKSPACE")
+            .ok_or_else(|| io::Error::other("Missing lab directory"))?;
         let path = env::var_os("COVE_PANEL_SOCKET")
             .ok_or_else(|| io::Error::other("Missing native socket"))?;
         for _ in 0..160 {
-            if let Ok(mut panel) = std::os::unix::net::UnixStream::connect(&path) {
-                let mut o = panel.try_clone()?;
-                std::thread::spawn(move || {
-                    let _ = io::copy(&mut io::stdin().lock(), &mut o);
-                    let _ = o.shutdown(std::net::Shutdown::Both);
-                });
-                let mut out = io::stdout().lock();
-                use io::{Read, Write};
-                let mut buffer = [0; 8192];
-                loop {
-                    let n = panel.read(&mut buffer)?;
-                    if n == 0 {
-                        return Ok(());
-                    }
-                    out.write_all(&buffer[..n])?;
-                    out.flush()?;
-                }
+            if let Ok(panel) = std::os::unix::net::UnixStream::connect(&path) {
+                return desk::serve(root.into(), panel)
+                    .map_err(|e| io::Error::other(e.to_string()));
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -180,7 +155,7 @@ fn main() -> io::Result<()> {
     if !base.is_absolute() {
         return Err(io::Error::other("Expected an absolute data directory"));
     }
-    let mut data = base.join("CoveChromiumLab2");
+    let mut data = base.join("CoveChromiumLab3");
     let identity = if let Ok(id) = env::var("COVE_LAB_IDENTITY") {
         id.parse::<u64>()
             .map_err(|_| io::Error::other("Invalid identity"))?

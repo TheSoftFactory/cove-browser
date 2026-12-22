@@ -108,9 +108,9 @@ def sleep_fixture(sidebar, tmp, server):
         worker.write(
             """
 setTimeout(async()=>{
-    for(const t of [...current.values()].filter(canSleep))await command({op:'sleep',id:t.id});
+    for(const t of (await chrome.tabs.query({})).filter(canSleep))await command({event:'browser',value:{op:'sleep',live:t.id,url:t.url}});
     await new Promise(done=>setTimeout(done,1000));
-    const pages=(await chrome.tabs.query({})).filter(normal);
+    const pages=(await chrome.tabs.query({})).filter(web);
     await fetch('ENDPOINT/'+pages.length+'/'+pages.filter(t=>t.discarded).length);
 },71000);
 """.replace("ENDPOINT", endpoint)
@@ -177,7 +177,7 @@ def probe(build):
                 env = dict(os.environ, COVE_PROFILE=str(home), COVE_LAB_ROOT=str(home))
                 cmd = [app(build)]
                 if build == "lab":
-                    profile = home / "CoveChromiumLab2"
+                    profile = home / "CoveChromiumLab3"
                     env["COVE_WORKSPACE"] = str(profile / "CoveDesk")
                     contents = Path(app(build)).parents[1]
                     ext = None
@@ -329,7 +329,7 @@ def probe(build):
                 process.terminate()
                 process.wait(15)
                 print("Redirects", sorted(web.hits), file=sys.stderr)
-                src = home / "CoveChromiumLab2" / "Default" / "History"
+                src = home / "CoveChromiumLab3" / "Default" / "History"
                 with sqlite3.connect(src.as_uri() + "?mode=ro", uri=True) as db:
                     result["titles"] = [
                         r[0][:120]

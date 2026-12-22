@@ -1,29 +1,31 @@
-# Cove Lab 0.2.0 for Apple silicon
+# Cove Lab 0.3.0 for Apple silicon
 
-Cove Lab combines a native Rust/GPUI sidebar and desktop Chromium in one Mac window. It uses the [ungoogled Chromium 159.0.8154.112 distribution](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1) and the Cove 0.4.2 workspace model. No account or subscription is required. The WebKit preview and Lab have separate application IDs and data folders.
+Cove Lab is an experimental native browser built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
 
-**Use disposable data only.** The app is ad hoc signed and has no Apple notarization or automatic security updates. Builds can trigger a macOS request for Chromium Safe Storage and page loads can wait on that request. Do not grant this experimental build access to another browser's credentials. Quit if an unexpected prompt appears. Keep sensitive work in an updated browser. The dependency audit flags two unmaintained packages. GPUI uses ttf-parser on this Mac. The other package, paste, appears only in the lockfile for this target. Read [test coverage and measurements](RESULTS.md).
+**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. The [previous measurements](RESULTS.md) apply to 0.2.0. The 0.4.2 WebKit preview has a different app ID, profile and update channel.
 
-## Try the single window
+Read the [0.3.0 verification notes](VERIFICATION.md) for coverage and limits.
 
-1. Open **Cove Lab.app**. The GPUI panel shares the first regular browser window with Chromium. Use ⌘S to toggle the panel. It hides in full screen and below 834 points. Chromium keeps its address bar, tab strip, native permission dialogs and extension toolbar.
-2. **New tab** opens a Chromium tab. Choose its row to focus it. The star toggles a Chromium pin. **Zz** asks to unload an eligible background page. Reopening it reloads the site. Save any unsent work first. Active, pinned, audible, private, loading, split and non-discardable tabs are excluded.
-3. Select **Save tab** to keep a regular web link in the current Personal-profile Space. Select **Spaces** to switch Spaces and launch Favorites, pinned links or Today items in the panel. **Live tabs** lists regular tabs across browser windows. Private browsing is excluded. Lists show up to 800 rows.
-4. Open **Workspace** to organize saved items, drag links between folders, rename pins, edit Space themes, change the workspace search engine or use the command bar. **Archive** shows removed workspace links. Use **+** inside Workspace to import Arc Markdown or bookmarks and export links. Check the preview before applying an import.
-5. **Tools** or ⇧⌘K opens Air Traffic Control. Add and test rules, assign profiles, make Easels, pair a shared folder for encrypted device sync or grant a site permission for CSS Boosts. A paired workspace checks for changes about every 30 seconds. Anyone with workspace access can view saved links and notes. Keep pairing codes private.
-6. **Split** beside a live tab creates a second pane or ends a split. The workspace can open a second link alongside a recent web page. Peek uses a split and Little Cove opens a popup. Use Chromium's standard page controls for find, downloads, site permissions, history and browsing data.
+## Try it
 
-## Where this differs from 0.4.2
+- The sidebar belongs to each browser window. Press ⌘S to hide or restore it. Drag the divider to adjust its width. The clock uses local time. Change to a 24-hour clock in Preferences.
+- Press ⌘T to search, open a tab or run a command. Use the up and down arrows to choose an item, Return to activate and Escape to dismiss. Type `>` to filter commands. Use ⌘L to edit the current address. Search in the Cove bar uses the provider you choose in Preferences.
+- New regular web tabs appear in the workspace automatically. The same row follows a page through navigation, pinning and moves between windows. A saved link without a running page opens on demand. Right-click a row or Favorite for tab options. Drag a tab onto a folder, another tab, a Favorite, New Tab or a Space. Confirm moves that cross profiles and save your work first.
+- Press ⌘D to pin or unpin. Closing a pin returns it to its original address. Ordinary closed tabs go to Archive. Use ⇧⌘T to restore one. Closing a window retains its workspace links. Unload a background page from its tab options only after saving unsent work.
+- Click the Space name for folders and themes. The archive and tools buttons sit at the bottom left. The plus button opens more tools, including import, export and private windows. Review the summary before importing Arc Markdown or browser bookmarks.
+- Open Air Traffic Control with ⇧⌘K. Test rules without loading a page. The navigation column also includes profiles, Boosts, Easels, extensions, sync, browsing activity, Spaces and Preferences. Pair a dedicated shared folder with a private key to exchange encrypted snapshots. A paired workspace checks for changes about every 30 seconds.
+- The page footer provides pin, split, Peek, extension and zoom controls when space permits. Peek uses a split. Little Cove opens a popup. Chromium handles permission prompts, the location and extension toolbar, browser settings and downloads.
+
+## Scope of this experiment
 
 | Area | Current behavior |
 |---|---|
-| Tabs and Spaces | The saved workspace and live Chromium strip are separate. Save tab links them for the current session. Chromium pins, closing a live tab, moving it or following links do not automatically edit the saved workspace. Archive and sync cover workspace items. |
-| Browser UI | Native GPUI owns the panel. The detailed organizer uses the bundled 0.4.2 HTML, CSS and scripts in a local extension tab. Secondary windows lack their own GPUI panels. Chromium handles its usual shortcuts, page menus and private windows. |
-| Profiles | Personal and Work use separate Chromium data directories. Opening a Work link launches another browser instance with its own windows, data and workspace. Changing a Space's assigned profile does not migrate or close open sites. The ordinary Chromium address bar keeps its current browser identity. |
-| Routing | Workspace searches and links use the 0.4.2 rule model. Launcher web links can include `--from=Mail` to choose a destination profile. It rejects mixed-profile batches. Launcher routing does not reproduce Peek or Little Cove. There is no OS default-browser registration. Native site links and scripted sign-in flows stay with Chromium. |
-| Privacy | Chromium maintains regular browsing history by default. Clearing a workspace archive does not clear browser data. HTTP supplied to the launcher or workspace is upgraded outside loopback. Chromium governs subsequent page navigation, downloads, popups and permissions. |
-| Security updates | 0.4.2's signed update channel installs a different engine and is deliberately disconnected. Rebuild Lab manually with a verified engine. There is no dedicated Lab update feed. |
-| Other systems | This host uses AppKit on Apple silicon. Windows and Linux need their own window integration. The WebKit preview is unchanged. |
+| Windows | A native GPUI surface hosts all Cove controls. Regular windows with a recognized horizontal tab strip use only the sidebar for tabs. An AppKit viewport excludes that strip after measuring it against the toolbar. Full screen, private windows, layouts without a visible sidebar and unrecognized layouts retain Chromium tabs. Private windows have a local control sidebar and no workspace tab feed. |
+| Profiles | Personal and Work use separate Chromium data directories. Opening a Work link launches a separate instance with its own workspace. Existing pages and the Chromium address bar remain in their originating profile. |
+| Routing | Cove searches and links use the 0.4.2 rule model. The launcher accepts `--from=Mail` to choose a destination profile. It rejects mixed-profile batches. Launcher routing does not reproduce Peek or Little Cove. There is no OS default-browser registration. Page links and scripted sign-in flows stay with Chromium. |
+| Editing | The command field supports typing, paste, selection of the whole field, arrow keys and deletion. Advanced text editing and input methods need more testing. Easels support cards, links and export. Freehand editing is still missing. |
+| Security | The native extension, login and permission UI still belongs to Chromium. This build has no dedicated update feed. Clearing the workspace archive leaves browser data in place. New links are stored in plain text locally. Login callback filtering is best effort. |
+| Platforms | The Mac host requires Apple silicon. Windows and Linux still need native host integration. |
 
 ## Chrome extensions
 
@@ -31,17 +33,23 @@ Cove Lab combines a native Rust/GPUI sidebar and desktop Chromium in one Mac win
 - **Web Store** opens Google's catalog. On a detail page, click **Download CRX from Google** to request a package. The sidebar rechecks the current listing and uses a fixed HTTPS endpoint. This sends Google the requested extension ID, browser version and normal connection metadata. The action does not install code silently. Chromium decides whether it can install the file. Check the publisher, requested permissions and updates yourself.
 - This is the full Chromium extension system with its own toolbar. [Upstream documents differences from Google's store](https://github.com/ungoogled-software/ungoogled-chromium-wiki/blob/master/faq.md). Automatic store updates, one-click installation, Google identity services, vendor-specific password manager integrations and every third-party extension are not guaranteed. No third-party extensions ship in the lab package.
 
+## Storage and local signing
+
+The launcher uses `~/Library/Application Support/CoveChromiumLab3`. The 0.2.0 profile and other browsers’ cookies and Keychain items remain separate. Start fresh or import reviewed links. Use an absolute `COVE_LAB_ROOT` for disposable test profiles. Avoid commas in the app path.
+
+The build checks the upstream signature, team, version and exact SHA-256 digest. It makes a host-only copy of the pinned framework and replaces its single Keychain service label with **Cove Lab Safe Storage** before signing. This adds about 243 MB on disk. The original framework and helpers retain their upstream signatures. The launcher keeps normal encryption and browser sandbox settings. A version or digest mismatch stops the build for review.
+
+For a local build you trust, macOS can offer Always Allow for that app and the Cove-specific item. Ignore or deny any unexpected request, including Chromium Safe Storage. Rebuilding can trigger another prompt even with the same local signing requirement. Never share your login password or signing directory. This local identity does not confer Apple Developer ID trust.
+
 ## Browser boundary
 
-The launcher uses `~/Library/Application Support/CoveChromiumLab2`. Lab uses its own subdirectories for isolated identities. The experimental profile stores the workspace, browser history, cookies and extension settings. Saved workspace links are local plain text. For clean development profiles, `COVE_LAB_ROOT` specifies an absolute parent directory. Use an app path without commas.
+`mac/main.mm` uses Chromium’s event loop and a GPUI Metal view per browser window. A hidden backing window supplies each view. AppKit delivers window geometry, keyboard input and changes to the current time. The frame layout and Chromium view names are specific to the pinned engine. Retest window placement, pointer input, prompts and extension controls on upgrade.
 
-The browser entry point in `mac/main.mm` calls the upstream framework with the Chromium event loop. GPUI renders through Metal in an AppKit view next to the browser's own content view. A hidden backing window supplies the GPUI view. Only one main window is visible. AppKit observes resize, close and input events. It services pending redraws before the run loop sleeps. The AppKit class names and framework entry points depend on the pinned engine and GPUI versions. Retest them after every upgrade.
+Rust forbids handwritten unsafe code. The bridge crate permits the linker attributes generated by cxx. This does not cover native Objective-C++, the engine or third-party dependencies. The outer launcher has a hardened runtime. The engine host does not.
 
-The application and inner launcher use local ad hoc signatures. The framework and helper executables retain upstream signatures. The inner host lacks the outer launcher's hardened runtime. Browser sandboxing, site isolation and certificate checks remain enabled. The Rust app forbids unsafe code. The small bridge crate permits generated linker exports on the cxx bridge declaration. The app also includes native Objective-C++ and third-party code.
+The bundled Manifest V3 worker exchanges tab and window snapshots with one native messaging host. The local GPUI connection uses a Unix socket under an owner-only temporary directory. The worker has no workspace document, external message handler or remote debugging server. It skips private tabs. Optional site permissions enable CSS Boosts. Only grant permission on sites you trust.
 
-The bundled Manifest V3 worker uses tabs, native messaging, scripting, local storage and alarms. The panel receives bounded titles, hostnames, flags, local IDs and sanitized workspace labels. An owner-only temporary directory holds a Unix socket. There is no remote debugging endpoint. The worker accepts workspace requests only from its own top-level extension page. Saving a page sends its URL and title to Rust. Login callback detection is best effort. The worker requests optional site access for Boosts. Avoid granting site access on sensitive origins. Third-party extensions may have their own network traffic and permissions.
-
-No analytics service is included. Launch settings request disabled background networking, sync and crash reporting. The browser still contacts sites, search providers and services used by enabled extensions. An idle network check cannot establish zero traffic for every feature.
+Cove includes no analytics service. Launch settings request disabled background networking, sync and crash reporting. Sites, search providers and extensions can still generate traffic.
 
 ## Build
 
@@ -53,10 +61,12 @@ cargo fmt --all --check
 cargo test --release --workspace --locked
 cargo clippy --release --workspace --locked --all-targets -- -D warnings
 node tests/panel.mjs
-sh package.sh "/absolute/path/Chromium.app" "/absolute/path/output"
+# Create once on your own Mac. Skip this line on subsequent builds.
+python3 -B mac/local_sign.py --create
+COVE_LOCAL_SIGN=1 sh package.sh "/absolute/path/Chromium.app" "/absolute/path/output"
 ```
 
-The script checks the upstream application version, identifier, signing team and Mac trust assessment. Package version, engine digest, extension download version and notices need review together. Review upstream redistribution terms and licensing before sharing a binary.
+The optional local identity lives under `~/Library/Application Support/CoveLabBuild`. Without `COVE_LOCAL_SIGN=1`, the build uses an ad hoc signature. The script checks the upstream application version, identifier, signing team and Mac trust assessment. Package version, engine digest, extension download version and notices need review together. Review upstream redistribution terms and licensing before sharing a binary.
 
 ## Reproduce on a test Mac
 
@@ -73,7 +83,7 @@ python3 tests/runtime.py "$LAB_APP" --ubol "/absolute/path/verified-uBOL"
 python3 tests/runtime.py "$LAB_APP" --idle 75
 ```
 
-The window test relinks a temporary copy with instrumentation and clicks Workspace. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
+The window test relinks a temporary copy, exercises the GPUI controls and checks where the page receives a click. Set `COVE_TEST_ART` to a private output folder to save disposable window renders. That mode uses a software Chromium compositor so that the current-process capture includes the page. Ordinary tests use the default compositor. To check a real Keychain item on a test Mac, run `python3 tests/storage.py "$LAB_APP"` or supply two successive locally signed builds. This last check uses fresh browser profiles, the persistent Cove-specific item and a synthetic loopback cookie. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
 
 Install psutil 7.2.2 in the Python environment for the following trials. Run separately on an idle machine. Safari must already be running. The Safari trial leaves the ten public pages open in that session and may add history. The sleep experiment runs separately with a temporary copy of the bundled extension.
 

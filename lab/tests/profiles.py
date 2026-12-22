@@ -1,6 +1,7 @@
 """Confirm site cookies stay in their Chromium profile using a loopback fixture."""
 
 import http.server
+import os
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,9 @@ with (
     for identity, path in [("0", "/set"), ("1", "/work"), ("0", "/again")]:
         p = subprocess.Popen(
             [*commands[identity], root + path],
+            env=dict(
+                os.environ, COVE_WORKSPACE=str(Path(tmp).resolve() / identity / "desk")
+            ),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

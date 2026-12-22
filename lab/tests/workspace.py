@@ -1,4 +1,4 @@
-"""Exercise the packaged workspace in a throwaway browser. No user data or debugging port."""
+"""Instrumented native window, lifecycle and privacy checks using disposable data."""
 
 import http.server
 import json
@@ -12,148 +12,149 @@ import threading
 import time
 from pathlib import Path
 
-contents = Path(sys.argv[1]).resolve() / "Contents"
-origin = "chrome-extension://opjciplnnhjcihlmfbhacgfiaelhilck/"
-source = (Path(__file__).resolve().parents[1] / "src/main.rs").read_text()
-flags = re.findall(
-    r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
-)
+from benchmark.fixture import fixture
 
 
-class Private(http.server.BaseHTTPRequestHandler):
+class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        if self.path == "/private":
-            self.server.visited = True
+        self.server.hits.add(self.path)
         self.send_response(200)
+        self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(b"<title>Private window</title>")
+        title = {
+            "/typed": "Typing in the address bar",
+            "/first": "Cove window test",
+            "/after": "Cove window test",
+            "/close": "Temporary tab",
+        }.get(self.path, "Test page")
+        self.wfile.write(
+            (
+                "<title>"
+                + title
+                + "</title><main><b>COVE &nbsp; / &nbsp; LOCAL TEST</b><h1>Browser window</h1><p>Click anywhere on this page to check the pointer position.</p><output></output></main><style>body{font:16px system-ui;margin:0;background:#faf9fc;color:#32304a}main{padding:12% 10%}b{font-size:11px;letter-spacing:2px;color:#534a9d}h1{font-size:40px;letter-spacing:-1.3px;margin:14px 0}p{color:#66627a}</style><script>document.addEventListener('click',e=>fetch('/clicked/'+e.clientX+'/'+e.clientY));</script>"
+            ).encode()
+        )
 
 
 with (
-    tempfile.TemporaryDirectory() as tmp,
-    http.server.ThreadingHTTPServer(("127.0.0.1", 0), Private) as server,
+    tempfile.TemporaryDirectory() as directory,
+    http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) as site,
 ):
-    server.visited = False
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    root = Path(tmp).resolve()
-    home = root / "profile"
-    hosts = home / "NativeMessagingHosts"
-    hosts.mkdir(parents=True)
-    for role, exe in [("panel", "cove-lab"), ("desk", "cove-desk")]:
-        name = "org.cove." + role
-        host = {
-            "name": name,
-            "description": "Cove test",
-            "type": "stdio",
-            "path": str(contents / "MacOS" / exe),
-            "allowed_origins": [origin],
-        }
-        (hosts / (name + ".json")).write_text(json.dumps(host))
-    ext = root / "sidebar"
-    shutil.copytree(contents / "Resources/sidebar", ext)
-    with (ext / "workspace.html").open("a") as html:
-        html.write('<script src="fixture.js"></script>')
-    # Drive only the packaged extension's local UI in this temporary copy.
-    (ext / "fixture.js").write_text(
-        """
-async function check() {
-    const pause=ms=>new Promise(done=>setTimeout(done,ms));
-    for(let i=0;i<50 && !s;i++)await pause(100);
-    if(!s || !$('list').children.length) throw Error('Initial render');
-    if(typeof Uint8Array.fromHex!=='function')throw Error('Byte stream unavailable');
-    send('addSpace',{text:'Lab test'});
-    await pause(300);
-    if(s.spaces.at(-1).name!=='Lab test')throw Error('Space');
-    send('addFolder',{text:'Saved'});
-    send('capture',{text:'https://example.org/one',title:'Check'});
-    send('saveBoard',{id:0,board:{id:0,title:'Canvas',cards:[],strokes:[]}});
-    send('saveRule',{rule:{kind:'domain',pattern:'example.org',source:'Mail',target:'space',space:2,enabled:true}});
-    await pause(500);
-    if(!s.boards.length||!s.rules.length||!s.tabs.some(t=>t.title==='Check'))throw Error('Model');
-    openTools('traffic');
-    await pause(100);
-    if(!$('dialog').innerText.length)throw Error('Tools');
-    dismiss();
-    send('addFolder',{text:'Rendered'});
-    const w=await chrome.windows.getCurrent();
-    const first=await chrome.tabs.create({windowId:w.id,url:'about:blank'});
-    const second=await chrome.tabs.create({windowId:w.id,splitWithTabId:first.id,url:'about:blank'});
-    await pause(300);
-    const a=await chrome.tabs.get(first.id), b=await chrome.tabs.get(second.id);
-    if(!(a.splitViewId>=0 && a.splitViewId===b.splitViewId))throw Error('Split');
-    await chrome.tabs.unsplit(a.splitViewId);
-    await chrome.tabs.remove([first.id,second.id]);
-    send('addFolder',{text:'Split'});
-    const target='http://127.0.0.1:PORT/private';
-    await chrome.windows.create({url:target,incognito:true});
-    await pause(1200);
-    if((await chrome.tabs.query({})).some(t=>t.url===target))throw Error('Private visible to extension');
-    send('addFolder',{text:'Done'});
-}
-check().catch(e=>send('addFolder',{text:'Error '+e.message}));
-""".replace("PORT", str(server.server_port))
-    )
-    if len(sys.argv) == 2:
-        with (ext / "worker.js").open("a") as worker:
-            worker.write(
-                "\nchrome.runtime.onInstalled.addListener(()=>chrome.tabs.create({url:deskURL}));\n"
-            )
-    engine = contents / "Helpers/Chromium.app/Contents/MacOS/Chromium"
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    site.hits = set()
+    base = "http://127.0.0.1:" + str(site.server_port)
+    tmp = Path(directory).resolve()
+    contents = Path(sys.argv[1]).resolve() / "Contents"
+    sidebar = tmp / "sidebar"
+    shutil.copytree(contents / "Resources/sidebar", sidebar)
     if len(sys.argv) > 2:
-        engine = Path(sys.argv[2]).resolve()
-    session = root / "desk" / "session.json"
-    with (root / "output").open("wb") as output:
-        process = subprocess.Popen(
-            [
-                str(engine),
-                "--user-data-dir=" + str(home),
-                "--load-extension=" + str(ext),
-                "--use-mock-keychain",
-                *flags,
-                "about:blank",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=output,
-            env=dict(os.environ, COVE_WORKSPACE=str(session.parent)),
+        shutil.copyfile(Path("sidebar/worker.js"), sidebar / "worker.js")
+    assert not list(sidebar.glob("*.html"))
+    with (sidebar / "worker.js").open("a") as worker:
+        worker.write(
+            """
+const testBase='BASE';
+const wait=ms=>new Promise(done=>setTimeout(done,ms));
+chrome.runtime.onInstalled.addListener(async()=>{
+    const one=(await chrome.windows.getAll({windowTypes:['normal']}))[0];
+    await wait(5850);
+    const a=await chrome.tabs.create({windowId:one.id,url:testBase+'/first'});
+    await wait(850);
+    await chrome.tabs.update(a.id,{url:testBase+'/after',pinned:true});
+    const b=await chrome.tabs.create({windowId:one.id,url:testBase+'/close'});
+    await wait(600);
+    await chrome.tabs.remove(b.id);
+    await wait(800);
+    const two=await chrome.windows.create({type:'normal',url:testBase+'/second',width:1030,height:724,left:230,top:128});
+    await wait(900);
+    const extra=await chrome.tabs.create({windowId:two.id,url:testBase+'/extra'});
+    await wait(500);
+    await chrome.tabs.move(extra.id,{windowId:one.id,index:-1});
+    await chrome.tabs.create({windowId:one.id,url:testBase+'/return?code=synthetic&state=marker',active:false});
+    await wait(550);
+    await chrome.windows.create({incognito:true,url:testBase+'/private'});
+    await wait(1300);
+    await chrome.windows.remove(two.id);await chrome.windows.update(one.id,{focused:true});
+});
+""".replace("BASE", base)
+        )
+    launch = fixture(contents, tmp / "test", sidebar)
+    if len(sys.argv) > 2:
+        launch[0] = sys.argv[2]
+    with (tmp / "errors").open("wb") as out:
+        p = subprocess.Popen(
+            launch + (["--disable-gpu"] if os.environ.get("COVE_TEST_ART") else []),
+            env=dict(
+                os.environ,
+                COVE_WORKSPACE=str(tmp / "desk"),
+                COVE_TEST_LINK=base + "/typed",
+            ),
+            stdout=out,
+            stderr=out,
         )
         try:
-            names = []
-            for _ in range(130):
+            for _ in range(213):
+                if p.poll() is not None:
+                    break
                 time.sleep(0.1)
-                if session.exists():
-                    model = json.loads(session.read_bytes())
-                    names = [item["name"] for item in model["spaces"][-1]["folders"]]
-                    if any(x == "Done" or x.startswith("Error") for x in names):
-                        break
-            print("Workspace markers", names)
-            assert server.visited, "Private window failed to navigate"
-            assert names == ["Saved", "Rendered", "Split", "Done"]
+            alive = p.poll() is None
         finally:
-            if process.poll() is None:
-                process.terminate()
-            process.wait(12)
-            server.shutdown()
-    if len(sys.argv) > 2:
-        layouts = [
-            line
-            for line in (root / "output").read_text(errors="replace").splitlines()
-            if line.startswith("layout ")
-        ]
-        print(*layouts, sep="\n")
-        assert len(layouts) == 4 and all("visible=1 mounted=1" in x for x in layouts)
-        assert "{284, 716}" in layouts[2] and "{816, 750}" in layouts[2]
-    import sqlite3
-
-    with sqlite3.connect(
-        (home / "Default/History").as_uri() + "?mode=ro", uri=True
-    ) as db:
-        assert not db.execute(
-            "SELECT 1 FROM urls WHERE url LIKE '%/private'"
-        ).fetchall()
+            if p.poll() is None:
+                p.terminate()
+            p.wait(15)
+            site.shutdown()
+    lines = (tmp / "errors").read_text(errors="replace").splitlines()
+    print("Browser alive", alive, "loopback", sorted(site.hits))
     print(
-        "Private page reached loopback, hidden from extension and absent from regular history"
+        "\n".join(
+            s[:200]
+            for s in lines
+            if s.startswith(("COVE", "backing", "thread", "fatal", "panicked", "dyld"))
+        )
     )
+    assert alive
+    raw = (tmp / "desk/session.json").read_text()
+    state = json.loads(raw)
+    pages = [
+        (t["url"].replace(base, ""), t["pin"] is not None)
+        for t in state["tabs"]
+        if t["url"].startswith(base)
+    ]
+    print("Stored local pages", pages)
+    assert ("/after", True) in pages and all(path != "/first" for path, _ in pages)
+    assert "/private" in site.hits and "/private" not in raw and "synthetic" not in raw
+    assert [p for p, pinned in pages].count("/extra") == 1
+    assert any(t["url"] == base + "/close" for t in state["archive"])
+    if len(sys.argv) > 2:
+        snapshots = [
+            re.match(
+                r"COVE window=(\d+) second=(\d+) key=\d linked=(\d) tabs=(\d+) panel=(\d+) page=(\d+) frame=(\d+)",
+                s,
+            )
+            for s in lines
+        ]
+        windows = [list(map(int, m.groups())) for m in snapshots if m]
+        assert all(row[2] and row[4] + row[5] + 7 == row[6] for row in windows)
+        assert len({row[0] for row in windows}) >= 3
+        assert any(row[0] == 2 and row[3] > 0 for row in windows)
+        assert all(row[3] == 0 for row in windows if row[0] == 3)
+        assert "/clicked/140/121" in site.hits
+        assert "COVE chrome 40 visible=1" in lines
+        assert any(
+            line.startswith("COVE font .SystemUIFont")
+            and not line.endswith("coverage=0")
+            for line in lines
+        )
+        assert ("/typed", True) in pages
+        assert any(
+            t["url"] == base + "/typed"
+            and t["folder"] == state["spaces"][0]["folders"][0]["id"]
+            for t in state["tabs"]
+        )
+        if os.environ.get("COVE_TEST_ART"):
+            assert any("COVE render=1 mode=1" in line for line in lines)
+            assert any("COVE render=1 mode=2" in line for line in lines)
+    print("PASS")

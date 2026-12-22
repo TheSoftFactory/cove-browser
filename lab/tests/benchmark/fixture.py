@@ -21,7 +21,7 @@ def fixture(contents, home, sidebar=None, control=False):
         ]
     hosts = home / "NativeMessagingHosts"
     hosts.mkdir(parents=True, mode=0o700)
-    for name, exe in [("org.cove.panel", "cove-lab"), ("org.cove.desk", "cove-desk")]:
+    for name, exe in [("org.cove.panel", "cove-lab")]:
         host = {
             "name": name,
             "description": "Cove test",

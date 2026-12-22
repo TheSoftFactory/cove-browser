@@ -1,7 +1,7 @@
 [package]
 name = "cove-lab"
 edition = "2024"
-version = "0.2.0"
+version = "0.3.0"
 publish = false
 license = "MIT"
 
@@ -10,6 +10,8 @@ members=["mac/bridge"]
 resolver="3"
 
 [dependencies]
+image = {version="0.25",default-features=false,features=["png"]}
+
 anyhow = "1"
 futures = "0.3"
 tempfile = "3"
@@ -26,7 +28,7 @@ hex="0.4"
 fs2="0.4"
 
 gpui = { version = "=0.3.0", default-features = false }
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders","font-kit"] }
 serde_json = "1"
 url = "2"
 async-channel = "2"
@@ -38,3 +40,6 @@ unsafe_code = "forbid"
 
 [profile.release]
 strip = true
+
+[features]
+visual-test = ["gpui_platform/test-support"]

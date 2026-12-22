@@ -47,6 +47,31 @@ pub fn workspace(out: &mut impl Write, value: &Value) -> io::Result<()> {
     Ok(())
 }
 
+#[allow(dead_code)]
+pub fn read_workspace(input: &mut impl Read) -> io::Result<Value> {
+    let mut part = read(input)?;
+    if part["event"] != "part" {
+        return Ok(part);
+    }
+    let mut buf = Vec::new();
+    loop {
+        if part["event"] != "part" {
+            return Err(io::Error::other("Expected continuation"));
+        }
+        let b =
+            hex::decode(part["value"].as_str().unwrap_or_default()).map_err(io::Error::other)?;
+        if b.is_empty() || buf.len() + b.len() > 65 * LIMIT {
+            return Err(io::Error::other("Invalid workspace size"));
+        }
+        buf.extend_from_slice(&b);
+        if part["last"] == true {
+            break;
+        }
+        part = read(input)?;
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
