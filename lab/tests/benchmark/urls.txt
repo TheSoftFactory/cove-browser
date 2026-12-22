@@ -1,0 +1,10 @@
+https://www.apple.com/
+https://www.bbc.com/news
+https://github.com/rust-lang/rust
+https://developer.mozilla.org/en-US/docs/Web/JavaScript
+https://www.nasa.gov/
+https://www.python.org/
+https://www.nps.gov/yose/index.htm
+https://www.rust-lang.org/
+https://en.wikipedia.org/wiki/Web_browser
+https://news.ycombinator.com/

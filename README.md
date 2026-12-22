@@ -1,3 +1,7 @@
+# Cove Lab · Chromium and GPUI
+
+This experimental branch contains a [standalone Apple silicon prototype](lab/README.md) and [its benchmark results](lab/RESULTS.md). The instructions below describe the original 0.4.2 WebKit preview.
+
 # Cove 0.4.2
 
 **[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.2/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.2)
