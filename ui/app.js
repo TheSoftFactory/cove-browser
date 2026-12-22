@@ -1060,5 +1060,6 @@ document.addEventListener('visibilitychange', clock);
 let repaint;
 new ResizeObserver(() => {
   clearTimeout(repaint);
-  repaint = setTimeout(paint, 40);
+  // Keep the cached image briefly during rapid tab and palette switches.
+  repaint = setTimeout(paint, $('home').hidden ? 3000 : 40);
 }).observe($('scene'));

@@ -144,6 +144,28 @@ The order alternated between pairs. CPU includes the host and WebKit processes i
 
 The third pair continued through 115 seconds. The last minute used 3.62% on the release and 3.68% on the patch. The results do not demonstrate a consistent live CPU reduction. Changing site content, timing and cache state can dominate small differences. These live measurements begin at URL dispatch in a running app and should be compared separately from the controlled startup trials.
 
+## Experiment 5 · Background page views on macOS
+
+On December 22, 2026 we compared the ten live sites from experiment 4 on the same M1 Mac. This time the baseline was the batched launch build (35d7c88). The host continued to use CPU after loading, with Hacker News in the foreground.
+
+A separate 18-second sample of the host found six CVDisplayLink threads and WebKit display refresh callbacks. All ten native page views were still attached to the window, including the nine hidden tabs. A diagnostic build detached background views while keeping the same WebKit objects alive. A second sample showed zero CVDisplayLink threads. These diagnostic runs are separate from the timing results.
+
+The patch restores the selected views before resizing and focusing them. Split view keeps both panes attached. A hidden start page also releases its canvas buffer after three seconds and redraws it when shown. No measured tabs were discarded. Background pages can be subject to WebKit scheduling limits.
+
+| Build | Loading CPU | Host 25–55 s | Total 25–55 s | Host 55–115 s | Total 55–115 s | Host wakeups/s | Footprint MiB | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 98.45% | 3.147% | 4.73% | 2.979% | 4.03% | 222.4 | 800.6 | 1,776.4 |
+| Patched | 82.20% | 0.340% | 2.56% | 0.093% | 0.96% | 20.5 | 702.1 | 1,728.8 |
+| Safari 27.3 | 122.53% | 2.963% | 5.02% | 3.039% | 4.43% | 70.9 | 847.8 | 2,104.8 |
+
+After loading, median host CPU fell 89.2% relative to the baseline. The graphics helper’s median physical footprint changed from 49.1 to 20.3 MiB. Total footprint fell in two of the three pairs. Web content varied between runs. Treat the total memory result as a small sample of changing sites.
+
+The three pairs ran in the order before/after, after/before and before/after. Safari ran once after the last pair. Nine sites opened together, followed by Hacker News two seconds later. Every request reached the local redirector. Each Cove run had a fresh workspace and ten verified titles with Hacker News active. Safari used its existing profile. Its final titles and foreground selection could not be verified because automation was unavailable.
+
+Loading covers the first 15 seconds after dispatch. All runs measured 25–55 seconds. The third pair and Safari continued to 115 seconds. Process CPU uses user plus system time, with 100% representing a full logical core. The host is included in the total. Wakeups are the change in the host's interrupt wakeup counter per second from 25–55 seconds.
+
+The measurement harness grouped the browser and its recognized helpers by macOS resource accounting group. Physical footprint sums the macOS footprint counter for each process. RSS sums resident sizes and can count shared pages repeatedly. Memory is the median of snapshots at 25, 35, 45 and 55 seconds. Table cells are separate medians across available runs. Short-lived processes can be missed. These measurements exclude the system compositor and do not measure GPU hardware utilization. An earlier Safari run had different starting conditions and used 2.10% total CPU at 25–55 seconds and 1.35% at 55–115 seconds. It is excluded from the table. Neither Safari result establishes a general ranking.
+
 ---
 
 ## Historical results for Cove 0.3.0

@@ -445,6 +445,27 @@ impl Browser {
         }
         for (&id, p) in &self.pages {
             let show = self.has(id) && !self.overlay && !peek;
+            #[cfg(target_os = "macos")]
+            {
+                use wry::WebViewExtMacOS;
+                // Hidden WebKit views in a window can still run display links.
+                // Keep the view alive off-window. Attach before sizing or focus.
+                let view = p.view.webview();
+                if !self.has(id) {
+                    if view.window().is_some() {
+                        view.setHidden(true);
+                        view.removeFromSuperview();
+                    }
+                    continue;
+                }
+                if view.window().is_none() {
+                    let Some(parent) = self.shell.webview().window().and_then(|w| w.contentView())
+                    else {
+                        continue;
+                    };
+                    parent.addSubview(&view);
+                }
+            }
             if show {
                 let _ = p.view.set_bounds(self.page_bounds(id, left, w, h));
             }
@@ -834,6 +855,10 @@ impl Browser {
         } else if self.overlay || self.active() == 0 {
             let _ = self.shell.focus();
         } else if let Some(p) = self.pages.get(&self.active()) {
+            #[cfg(target_os = "macos")]
+            if wry::WebViewExtMacOS::webview(&p.view).window().is_none() {
+                return;
+            }
             let _ = p.view.focus();
         }
     }

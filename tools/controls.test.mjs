@@ -91,3 +91,15 @@ test('the start canvas skips an unchanged size and scale', () => {
   });
   run('globalThis.devicePixelRatio = 2; paint()');
 });
+
+test('a hidden start page releases the bitmap and invalidates its cached size', () => {
+  const { run, element } = fixture();
+  const canvas = element('scene');
+  Object.assign(canvas, {
+    clientWidth: 0, clientHeight: 0, width: 1800, height: 1200,
+    dataset: { painted: '900/600/2' },
+  });
+  run('globalThis.devicePixelRatio = 2; paint()');
+  assert.equal(canvas.width * canvas.height, 0);
+  assert.equal(canvas.dataset.painted, undefined);
+});

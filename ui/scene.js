@@ -4,7 +4,15 @@ function paint() {
     scale = Math.min(devicePixelRatio, 2);
   const width = canvas.clientWidth,
     height = canvas.clientHeight;
-  if (!width || !height) return;
+  if (!width || !height) {
+    // Drop the backing store once the start page is hidden. A later reveal
+    // must repaint even when the window has exactly the same dimensions.
+    if (canvas.dataset.painted) {
+      canvas.width = canvas.height = 0;
+      delete canvas.dataset.painted;
+    }
+    return;
+  }
   if (canvas.dataset.painted === [width, height, scale].join('/')) return;
   canvas.dataset.painted = [width, height, scale].join('/');
   canvas.width = width * scale;
