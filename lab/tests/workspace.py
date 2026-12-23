@@ -185,6 +185,8 @@ chrome.runtime.onInstalled.addListener(async()=>{
         )
     )
     assert alive
+    if len(sys.argv) > 2:
+        assert "COVE panel buffers=2" in lines
     raw = (tmp / "desk/session.json").read_text()
     state = json.loads(raw)
     if os.environ.get("COVE_TEST_GESTURES"):

@@ -24,6 +24,7 @@ def fixture(
     previous=False,
     lab033=False,
     lab034=False,
+    lab035=False,
 ):
     # Test exactly the lab's embedded build. No reads of a personal keychain.
     if (home / "Local State").exists():
@@ -32,6 +33,23 @@ def fixture(
     flags = re.findall(
         r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
     )
+    if lab035 or lab034 or lab033 or previous or control:
+        flags = [
+            "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000"
+            if f.startswith("--js-flags=")
+            else ",".join(
+                item
+                for item in f.split(",")
+                if not item.startswith(
+                    (
+                        "PartitionAllocAdjustSizeWhenInForeground:",
+                        "PartitionAllocLargeEmptySlotSpanRing:",
+                    )
+                )
+            )
+            for f in flags
+            if not f.startswith("--blink-settings=")
+        ]
     if lab034:
         flags = [
             "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background"

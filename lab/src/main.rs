@@ -29,11 +29,18 @@ const BROWSER_FLAGS: &[&str] = &[
     "--disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication,ChromeWhatsNewUI,SpareRendererForSitePerProcess,Prerender2,WebUIOmniboxPopup",
     // Let Blink decide timer eligibility. The shorter grace period targets
     // pages hidden while loading. Limit strongly retained resources only.
-    "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576",
+    // Cache fewer empty PartitionAlloc spans. The foreground keeps more
+    // room for reuse than a hidden renderer. This does not cap live allocations.
+    "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576,PartitionAllocAdjustSizeWhenInForeground:background-ring-size/16/foreground-ring-size/128,PartitionAllocLargeEmptySlotSpanRing:ring-size/16",
+    // Reduce lookahead for lazy images and frames on fast or unclassified
+    // connections. Preserve eager content and the slow-network defaults.
+    "--blink-settings=lazyLoadingImageMarginPx4G=480,lazyLoadingImageMarginPxUnknown=960,lazyLoadingFrameMarginPx4G=800,lazyLoadingFrameMarginPxUnknown=1600",
     // Let V8 choose collector parallelism. Allow its one low-activity
     // reduction pass to start sooner, including for initially hidden pages.
     // This is an isolate setting, not a deadline or a tab suspension policy.
-    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000",
+    // Give short-lived scripts more time before feedback allocation and
+    // optimized compilation. Keep loop tiering, WebAssembly and JIT enabled.
+    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000 --invocation-count-for-maglev=1500 --invocation-count-for-turbofan=6000 --invocation-count-for-feedback-allocation=24",
 ];
 
 fn input(arg: &str) -> io::Result<String> {
@@ -234,7 +241,7 @@ mod tests {
         assert_eq!(
             v8,
             [
-                "--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000"
+                "--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000 --invocation-count-for-maglev=1500 --invocation-count-for-turbofan=6000 --invocation-count-for-feedback-allocation=24"
             ]
         );
         let enabled: Vec<_> = BROWSER_FLAGS
@@ -246,7 +253,23 @@ mod tests {
             enabled,
             [
                 "IntensiveWakeUpThrottling:grace_period_seconds/15",
-                "MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576"
+                "MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576",
+                "PartitionAllocAdjustSizeWhenInForeground:background-ring-size/16/foreground-ring-size/128",
+                "PartitionAllocLargeEmptySlotSpanRing:ring-size/16"
+            ]
+        );
+        let blink: Vec<_> = BROWSER_FLAGS
+            .iter()
+            .filter_map(|s| s.strip_prefix("--blink-settings="))
+            .flat_map(|s| s.split(','))
+            .collect();
+        assert_eq!(
+            blink,
+            [
+                "lazyLoadingImageMarginPx4G=480",
+                "lazyLoadingImageMarginPxUnknown=960",
+                "lazyLoadingFrameMarginPx4G=800",
+                "lazyLoadingFrameMarginPxUnknown=1600",
             ]
         );
         for arg in BROWSER_FLAGS {
@@ -259,6 +282,10 @@ mod tests {
                     && !arg.contains("ForegroundTimers")
                     && !arg.contains("disable-background-timer-throttling")
                     && !arg.contains("disable-renderer-backgrounding")
+                    && !arg.contains("disable-gpu")
+                    && !arg.contains("disable-accelerated")
+                    && !arg.contains("ignore-gpu-blocklist")
+                    && !arg.contains("unsafe-webgpu")
             );
         }
     }

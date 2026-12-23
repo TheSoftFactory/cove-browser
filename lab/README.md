@@ -1,14 +1,14 @@
-# Cove Lab 0.3.5 for Apple silicon
+# Cove Lab 0.3.6 for Apple silicon
 
 Cove Lab is an experimental native browser built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
 
-**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.5.md), [0.3.4 measurements](BENCHMARK-0.3.4.md), [0.3.3 measurements](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
+**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.6.md), [0.3.5 measurements](BENCHMARK-0.3.5.md), [0.3.4 measurements](BENCHMARK-0.3.4.md), [0.3.3 measurements](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
 
-Read the [0.3.5 verification notes](VERIFICATION.md) for coverage and limits.
+Read the [0.3.6 verification notes](VERIFICATION.md) for coverage and limits.
 
 ## Try it
 
-Quit earlier Cove Lab versions before opening 0.3.5. Lab 0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4 and 0.3.5 share a profile. The WebKit preview uses separate storage.
+Quit earlier Cove Lab versions before opening 0.3.6. Lab 0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5 and 0.3.6 share a profile. The WebKit preview uses separate storage.
 
 - The sidebar belongs to each browser window. Press ⌘S to hide or restore it. Drag the divider to adjust its width. The clock uses local time. Change to a 24-hour clock in Preferences.
 - Press ⌘T to search, open a tab or run a command. Use the up and down arrows to choose an item, Return to activate and Escape to dismiss. Type `>` to filter commands. Click the GPUI address bar or use ⌘L to edit the current address. Shift+Return opens a regular link or search alongside the active page. Use the sliders beside the address to ask Chromium for site information when available. Search in the Cove bar uses the provider you choose in Preferences.
@@ -34,13 +34,17 @@ Quit earlier Cove Lab versions before opening 0.3.5. Lab 0.3.0, 0.3.1, 0.3.2, 0.
 
 ## CPU and memory in this build
 
+Lab 0.3.6 brings in distant lazy images and frames closer to the viewport. For Chromium’s 4G connection class, lookahead is 480 CSS pixels for images and 800 for frames. On an unclassified connection it is 960 and 1,600 pixels. Eager resources and slow-network settings are unchanged. If you scroll quickly, you may see content arrive later. GPUI uses a two-drawable Metal layer for the controls. The web surface has its own compositor. This release retains 0.3.5’s garbage collection schedule and the engine defaults for video acceleration, GPU eligibility and WebGPU safety.
+
+V8 waits longer before allocating feedback for a JavaScript function or compiling optimized versions of it. This can save work for short scripts during navigation. Busy scripts can take longer to reach their fastest code. The settings apply to extensions too. WebAssembly and JavaScript loop optimization remain enabled. Chromium’s allocator holds fewer empty spans for reuse. It can need more allocations if a page starts using that space again.
+
 When you switch away during the first paint, eligible chained timers in the hidden page can run less frequently after 15 seconds. Chromium still decides which pages and timers qualify. Tabs created in the background keep Chromium’s separate timer behavior. The workspace groups title and loading changes from inactive, unsplit web tabs for up to two seconds. Switching tabs, changing the URL or entering a split uses the normal 85 ms scheduling path. Changes to the title can appear later in the sidebar. Pages that poll for updates can show stale information until you bring them back. Lab sets no new tab suspension rule or renderer count limit.
 
 Lab lets V8 choose how many threads to use for collection. Its memory reducer can begin after 15 seconds instead of 30 for a newly eligible heap. This can bring work forward on both visible and hidden pages. It keeps the single-pass setting. Blink can keep strong references to up to 4 MiB of reusable resources per cache with a 1 MiB threshold per resource. Large assets may need to be decoded or fetched again. These thresholds do not limit the size of a page or its JavaScript heap.
 
 Five seconds after the last window leaves the Start Page, GPUI releases the shared decoded landscape and requests removal of its texture. The next visit decodes the original artwork again. Regular windows check pinned buttons directly every three seconds when active and six in the background as the run loop wakes. Changes typically appear within that interval. A full check after 30 seconds covers missed signals. A button press always looks up the current target. Private windows continue using full local reads.
 
-See the [measurements and limitations](BENCHMARK-0.3.5.md) before comparing engines.
+See the [measurements and limitations](BENCHMARK-0.3.6.md) before comparing engines.
 
 ## Chrome extensions
 
@@ -101,7 +105,7 @@ python3 tests/runtime.py "$LAB_APP" --idle 75
 
 The window test relinks a temporary copy. It opens regular and private windows, enters and exits macOS full screen twice, clicks an extension action and checks pointer coordinates against a local page. Leave the test windows in focus until it finishes. Set `COVE_TEST_ART` to a private output folder to save disposable window renders. That mode uses a software Chromium compositor so that the current-process capture includes the page. Ordinary tests use the default compositor. To check a real Keychain item on a test Mac, run `python3 tests/storage.py "$LAB_APP"` or supply two successive locally signed builds. This last check uses fresh browser profiles, the persistent Cove-specific item and a synthetic loopback cookie. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
 
-Install psutil 7.2.2 in the Python environment before running benchmarks. The fixture gets the engine switches from this checkout. Use the actual 0.3.4 bundle with `--lab-034` to reproduce the control. Using the same switch on a newer bundle keeps its host changes. The `--previous-flags` option reproduces the older 0.3.2 engine settings.
+Install psutil 7.2.2 in the Python environment before running benchmarks. The fixture gets the engine switches from this checkout. Use the actual 0.3.5 bundle with `--lab-035` to reproduce the control. Using the same switch on a newer bundle keeps its host changes. The `--previous-flags` option reproduces the older 0.3.2 engine settings.
 
 The background test opens a local page, hides it before the first contentful paint, then reselects it after 40 seconds. Keep the window in front. The second case creates the tab hidden and checks state retention and resumption. To run these checks against 0.3.4, pass its bundle and add `--lab-034`. The last case simulates costly polling on a local page, counts workspace reads and checks the selected title. Only that disposable extension copy gets loopback host access.
 
@@ -109,7 +113,7 @@ The background test opens a local page, hides it before the first contentful pai
 python3 tests/benchmark/background.py "$LAB_APP"
 python3 tests/benchmark/background.py "$LAB_APP" --created-hidden
 python3 tests/benchmark/background.py "$LAB_APP" --created-hidden --expensive --churn
-LAB_APP="/absolute/path/to/0.3.4/Cove Lab.app" python3 tests/benchmark/bench.py lab --lab-034 > previous-trial.json
+LAB_APP="/absolute/path/to/0.3.5/Cove Lab.app" python3 tests/benchmark/bench.py lab --lab-035 > previous-trial.json
 ```
 
 Run each trial separately on an idle machine. Safari must already be running. The Safari trial leaves the ten public pages open in that session and may add history. The sleep experiment runs separately with a temporary copy of the bundled extension.
@@ -121,7 +125,33 @@ python3 tests/benchmark/bench.py cove > cove-trial.json
 python3 tests/benchmark/bench.py lab --control > lab-control.json
 python3 tests/benchmark/bench.py lab > lab-trial.json
 python3 tests/benchmark/bench.py lab --created-hidden > hidden.json
-LAB_APP="/absolute/path/to/0.3.4/Cove Lab.app" python3 tests/benchmark/bench.py lab --lab-034 --created-hidden > hidden-reference.json
+LAB_APP="/absolute/path/to/0.3.5/Cove Lab.app" python3 tests/benchmark/bench.py lab --lab-035 --created-hidden > hidden-reference.json
 python3 tests/benchmark/bench.py lab --sleep > lab-sleep.json
 python3 tests/benchmark/bench.py safari > safari-trial.json
 ```
+
+The main ten-site outputs include `session_cpu_seconds` from dispatch through second 115 and `load_cpu_seconds` through second 15. Fresh profiles also report `launch_cpu_seconds` for startup through the 11 seconds before dispatch. Safari uses an existing session and reports no launch figure. The additional polls retain the last CPU readings of processes that exit. They still miss some very short-lived work. Use the same harness for all browsers. Earlier timing reports used fewer samples.
+
+### Streaming and WebGPU checks
+
+Keep the window visible and in front. The test serves three silent local clips with paced HTTP range responses, then renders a 1080p WebGPU scene with JavaScript physics, a GPU compute pass and 4,096 instanced objects. Use FFmpeg with libx264 and libvpx-vp9. The clips script accepts the path to the binary via `FFMPEG`. It writes only to the specified folder and refuses to replace existing clips. The media files and encoder are separate test tools.
+
+```sh
+python3 -B tests/benchmark/test_counters.py
+python3 -B tests/benchmark/loading.py "$LAB_APP"
+clips="$(mktemp -d)"
+sh tests/benchmark/clips.sh "$clips"
+python3 -B tests/benchmark/playback.py lab "$clips"
+python3 -B tests/benchmark/playback.py lab "$clips" --multitask
+python3 -B tests/benchmark/playback.py lab "$clips" --multitask --mixed
+LAB_APP="/absolute/path/to/0.3.5/Cove Lab.app" python3 -B tests/benchmark/playback.py lab "$clips" --lab-035
+LAB_APP="/absolute/path/to/0.3.5/Cove Lab.app" python3 -B tests/benchmark/playback.py lab "$clips" --lab-035 --multitask
+python3 -B tests/benchmark/playback.py cove "$clips"
+python3 -B tests/benchmark/playback.py safari "$clips"
+python3 -B tests/benchmark/playback.py cove "$clips" --count-frames
+python3 -B tests/benchmark/playback.py safari "$clips" --count-frames
+```
+
+Use the separate frame counter check if the total frame count differs from the 720 encoded frames in a clip. The check records the maximum frame count during playback and the frame submissions reported by the compositor callback. It adds work on every frame. Keep these diagnostic results separate from the main tests.
+
+The mixed option runs the 1080p60 H.264 video and WebGPU scene simultaneously for one minute. The multitasking option requests the first nine public sites in a temporary profile before opening the motion test. The Safari motion check opens one local tab in an existing Safari session. A hidden stage or a returned error requires investigation. The tests measure the supplied workloads and do not establish compatibility with protected video, every codec, games or controllers.

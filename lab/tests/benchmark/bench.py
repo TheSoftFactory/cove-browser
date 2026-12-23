@@ -95,6 +95,38 @@ def usage(start, end):
     }
 
 
+class SessionCPU:
+    """Keep the last observed CPU of processes that exit between samples."""
+
+    def __init__(self, start):
+        self.last = {pid: v[1] for pid, v in start[1].items()}
+        self.total = Counter()
+        self.observations = 0
+
+    def add(self, pid, role, seconds):
+        previous = self.last.get(pid, 0)
+        self.total[role] += seconds - previous if seconds >= previous else seconds
+        self.last[pid] = seconds
+
+    def poll(self, host):
+        for pid, role in tree(host).items():
+            try:
+                self.add(pid, role, sum(psutil.Process(pid).cpu_times()[:2]))
+            except psutil.NoSuchProcess:
+                continue
+        self.observations += 1
+
+    def finish(self, snapshot):
+        for pid, (role, seconds, _) in snapshot[1].items():
+            self.add(pid, role, seconds)
+        return {
+            "total": round(sum(self.total.values()), 5),
+            "roles": {k: round(v, 5) for k, v in self.total.items()},
+            "departed": len(self.last.keys() - snapshot[1].keys()),
+            "polls": self.observations,
+        }
+
+
 def sleep_fixture(sidebar, tmp, server):
     """Exercise the panel's manual sleep action only in a throwaway test copy."""
     ext = Path(tmp).resolve() / "sidebar"
@@ -249,6 +281,7 @@ def probe(build):
                         previous="--previous-flags" in sys.argv,
                         lab033="--lab-033" in sys.argv,
                         lab034="--lab-034" in sys.argv,
+                        lab035="--lab-035" in sys.argv,
                     )
                 process = subprocess.Popen(
                     cmd,
@@ -257,10 +290,34 @@ def probe(build):
                     stdout=subprocess.DEVNULL,
                 )
                 pid = process.pid
-            time.sleep(5)
+
+            def observe(clock, origin, n):
+                period = 0.25 if n <= 25 else 1
+                end = origin + n
+                at = time.monotonic() + period
+                while at < end - 0.05:
+                    time.sleep(max(0, at - time.monotonic()))
+                    if clock is not None:
+                        clock.poll(pid)
+                    at = max(at + period, time.monotonic() + 0.01)
+                time.sleep(max(0, end - time.monotonic()))
+
+            # Fresh process counters include launch work up to the first poll.
+            # An existing Safari session has no comparable launch interval.
+            start = time.monotonic()
+            launch = SessionCPU((start, {})) if process is not None else None
+            observe(launch, start, 5)
             a = sample(pid)
-            time.sleep(6)
+            if launch is not None:
+                launch.finish(a)
+            observe(launch, start, 11)
             b = sample(pid)
+            pre_dispatch = launch.finish(b) if launch is not None else None
+            session = SessionCPU(b)
+
+            def wait_to(n):
+                # Keep the 2 s foreground navigation on the same schedule.
+                observe(session, b[0], n)
 
             def dispatch(batch):
                 if build == "safari":
@@ -282,14 +339,12 @@ def probe(build):
                 web.start.set()
             else:
                 dispatch(inputs[:-1])
-                time.sleep(max(0, b[0] + 2 - time.monotonic()))
+                wait_to(2)
                 dispatch(inputs[-1:])
-
-            def wait_to(n):
-                time.sleep(max(0, b[0] + n - time.monotonic()))
 
             wait_to(15)
             c = sample(pid)
+            loading_cpu = session.finish(c)
             print(
                 "Received",
                 len(web.hits),
@@ -309,6 +364,7 @@ def probe(build):
                     raise RuntimeError("Incomplete background launch")
             wait_to(25)
             settled = [sample(pid)]
+            session.finish(settled[0])
             titles = []
             if build == "cove":
                 state = json.loads((home / "session.json").read_text())
@@ -317,6 +373,7 @@ def probe(build):
             for n in [35, 45, 55]:
                 wait_to(n)
                 settled.append(sample(pid))
+                session.finish(settled[-1])
             means = [mem(x)["rss_mib"] for x in settled]
             result = {
                 "build": build,
@@ -326,18 +383,25 @@ def probe(build):
                     s
                     for s in cmd
                     if s.startswith(
-                        ("--js-flags=", "--disable-features=", "--enable-features=")
+                        (
+                            "--js-flags=",
+                            "--disable-features=",
+                            "--enable-features=",
+                            "--blink-settings=",
+                        )
                     )
                 ]
                 if build == "lab"
                 else [],
                 "baseline": mem(b),
                 "base_cpu": usage(a, b),
+                "launch_cpu_seconds": pre_dispatch,
                 "requested": len(web.hits),
                 "dispatch_ms": [
                     round(1000 * (web.hits[k] - b[0])) for k in sorted(web.hits)
                 ],
                 "first15": usage(b, c),
+                "load_cpu_seconds": loading_cpu,
                 "transition_15_25": usage(c, settled[0]),
                 "titles": titles,
                 "loaded": mem(settled[-1]),
@@ -355,6 +419,8 @@ def probe(build):
                 for n in range(65, 116, 10):
                     wait_to(n)
                     late.append(sample(pid))
+                    session.finish(late[-1])
+                result["session_cpu_seconds"] = session.finish(late[-1])
                 result["late_55_115"] = usage(late[0], late[-1])
                 # Preserve per-role timing so a late burst can be compared
                 # with memory released by the corresponding process group.
@@ -449,13 +515,15 @@ if __name__ == "__main__":
         ["lab", "--control"],
         ["lab", "--lab-033"],
         ["lab", "--lab-034"],
+        ["lab", "--lab-035"],
+        ["lab", "--lab-035", "--created-hidden"],
         ["lab", "--created-hidden"],
         ["lab", "--lab-034", "--created-hidden"],
         ["lab", "--previous-flags"],
         ["lab", "--sleep"],
     ):
         raise SystemExit(
-            "Usage: python3 bench.py [cove | lab [--control | --lab-034 [--created-hidden] | --created-hidden | --lab-033 | --previous-flags | --sleep] | safari]"
+            "Usage: python3 bench.py [cove | lab [--control | --lab-035 [--created-hidden] | --lab-034 [--created-hidden] | --created-hidden | --lab-033 | --previous-flags | --sleep] | safari]"
         )
     extended = True
     probe(sys.argv[1])

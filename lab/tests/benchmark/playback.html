@@ -1,0 +1,312 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cove · Motion checks</title>
+<style nonce="BENCH_NONCE">
+:root{color-scheme:dark;background:#0b1020;color:#e8f0ff;font:16px system-ui}
+body{margin:0;display:grid;height:100vh;grid-template-rows:auto 1fr auto}
+header,footer{margin:18px 4vw;display:flex;align-items:center;justify-content:space-between}
+b{font-weight:600}span{color:#95c9ea}
+main{position:relative;overflow:hidden}
+canvas,video{width:100%;height:100%;position:absolute;object-fit:contain;inset:0}
+video.corner{inset:auto 2% 3% auto;width:30%;height:auto;border:1px solid #35416d;border-radius:10px}
+footer{color:#b7c5dc;font-size:14px}
+</style>
+<header><b>Cove &nbsp; / &nbsp; Motion checks</b><span id="stage">Preparing</span></header>
+<main></main>
+<footer><b>Local performance test</b><span id="status">Keep this window in front</span></footer>
+<script nonce="BENCH_NONCE">
+'use strict';
+const viewport=document.querySelector('main');
+const stage=document.querySelector('#stage');
+const detail=document.querySelector('#status');
+const mixed=BENCH_MIXED;
+const countFrames=location.hash==='#count';
+const round=n=>Math.round(n*100)/100;
+let hidden=false;
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) hidden=true });
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function send(path,message){
+    const r=await fetch(path,{method:'POST',body:JSON.stringify(message)});
+    if(!r.ok)throw new Error('Measurement server unavailable');
+}
+async function measure(name,title,work){
+    stage.textContent=title;
+    hidden=document.hidden;
+    await send('begin',{name});
+    let result;
+    const abort=new AbortController();
+    let timeout;
+    try{
+        result=await Promise.race([work(abort.signal),new Promise((_,reject)=>{
+            timeout=setTimeout(()=>reject(new Error('stage timeout')),mixed?95000:27000);
+        })]);
+    }catch(err){
+        result={error:String(err).slice(0,400)};
+    }finally{
+        clearTimeout(timeout);
+        abort.abort();
+    }
+    await send('end',{name,hidden,...result});
+    viewport.replaceChildren();
+    await sleep(350);
+}
+async function play(name,signal){
+    const video=document.createElement('video');
+    video.playsInline=true;
+    video.muted=true;
+    video.disablePictureInPicture=true;
+    signal.addEventListener('abort',()=>{video.pause();video.removeAttribute('src');video.load()});
+    if(mixed)video.className='corner';
+    viewport.append(video);
+    let waiting=0,stalls=0,started=0,first=0,waitingMs=0;
+    const start=performance.now();
+    const complete=new Promise((resolve,reject)=>{
+        video.onended=resolve;
+        video.onerror=()=>reject(new Error('media error '+video.error?.code+' '+(video.error?.message||'')));
+    });
+    video.onwaiting=()=>{
+        if(started && !waiting){waiting=performance.now();stalls++}
+    };
+    video.onplaying=()=>{
+        if(!started)started=performance.now();
+        if(waiting){waitingMs+=performance.now()-waiting;waiting=0}
+    };
+    // Only the separate cross-check installs a callback for every frame.
+    const counters={callbacks:0,presented:0,max_total:0,last_media_time:0};
+    function onFrame(_,metadata){
+        if(!first)first=performance.now();
+        if(!countFrames||signal.aborted)return;
+        counters.callbacks++;
+        counters.presented=Math.max(counters.presented,metadata.presentedFrames);
+        counters.max_total=Math.max(counters.max_total,video.getVideoPlaybackQuality().totalVideoFrames);
+        counters.last_media_time=metadata.mediaTime;
+        video.requestVideoFrameCallback(onFrame);
+    }
+    video.requestVideoFrameCallback?.(onFrame);
+    video.src=name;
+    await Promise.all([video.play(),complete]);
+    const end=performance.now();
+    const quality=video.getVideoPlaybackQuality();
+    const total=quality.totalVideoFrames;
+    const dropped=quality.droppedVideoFrames;
+    const played=total-dropped;
+    return {
+        width:video.videoWidth,height:video.videoHeight,total,dropped,played,
+        dropped_pct:total?round(100*dropped/total):null,
+        first_frame_ms:first?round(first-start):null,
+        elapsed_ms:round(end-started),stalls,waiting_ms:round(waitingMs),
+        delivered_fps:total===Math.round(60*video.duration)?round(1000*played/(end-started)):null,
+        duration_s:round(video.duration),...(countFrames?{counters}:{})
+    };
+}
+
+// Run spring physics in JavaScript and upload each body's vertical offset.
+// Fixed work per frame makes faster browsers simulate more steps per second.
+function suspension(count){
+    const offset=new Float32Array(count);
+    const velocity=new Float32Array(count);
+    const stiffness=new Float32Array(count);
+    for(let i=0;i<count;i++){
+        offset[i]=0.25*Math.sin(i*9);
+        stiffness[i]=4+i%29;
+    }
+    const dt=1/120;
+    function advance(){
+        for(let i=0;i<count;i++){
+            velocity[i]-=stiffness[i]*offset[i]*dt;
+            offset[i]+=velocity[i]*dt;
+        }
+    }
+    return ()=>{advance();advance();return offset};
+}
+
+// A compute pass combines those offsets with orbital motion on the GPU.
+const shader=`
+@group(0) @binding(0) var<uniform> clock:vec4f;
+@group(0) @binding(1) var<storage,read_write> simulation:array<vec4f>;
+@group(0) @binding(2) var<storage,read> transforms:array<vec4f>;
+@group(0) @binding(3) var<storage,read> heights:array<f32>;
+
+fn random(n:u32) -> f32 {
+    let hash=(n*1664525u+1013904223u)*2246822519u;
+    return f32((hash^(hash>>13u))&65535u)/65536.0;
+}
+@compute @workgroup_size(64)
+fn orbit(@builtin(global_invocation_id) id:vec3u) {
+    let i=id.x;
+    let r=1.5+random(i)*3.2;
+    let theta=6.283185*random(i+892u)+clock.x*1.5/(r*sqrt(r));
+    let x=r*cos(theta);
+    let z=r*sin(theta);
+    let y=0.52*z+(random(i+127u)-0.5)*0.42+0.18*sin(theta*3.0+clock.x);
+    simulation[i]=vec4f(x,y-0.14*x+heights[i],z+7.6,theta+clock.x*random(i+55u));
+}
+struct Vertex {
+    @builtin(position) position:vec4f,
+    @location(0) normal:vec3f,
+    @location(1) albedo:vec3f,
+}
+fn spin(v:vec3f,s:f32,c:f32) -> vec3f {
+    let x=c*v.x-s*v.z;
+    let z=s*v.x+c*v.z;
+    return vec3f(x,0.8*v.y-0.6*z,0.6*v.y+0.8*z);
+}
+@vertex
+fn vertex(@location(0) p:vec3f,@location(1) normal:vec3f,@builtin(instance_index) i:u32) -> Vertex {
+    let m=transforms[i];
+    let s=sin(m.w);
+    let c=cos(m.w);
+    let scale=0.022+0.056*random(i+1u);
+    let point=m.xyz+spin(p*vec3f(1.1,0.56,0.9)*scale,s,c);
+    let clip=vec4f(point.x*1.06,point.y*1.884,point.z-0.2,point.z);
+    let base=mix(vec3f(0.14,0.4,0.95),vec3f(1.0,0.45,0.16),random(i+57u));
+    return Vertex(clip,spin(normal,s,c),base);
+}
+@fragment
+fn shade(v:Vertex)->@location(0) vec4f {
+    let n=normalize(v.normal);
+    let l=normalize(vec3f(-0.5,0.8,-0.9));
+    let spec=pow(max(0.0,dot(reflect(-l,n),vec3f(0,0,-1))),18.0);
+    return vec4f(v.albedo*(0.32+0.68*max(0.0,dot(n,l)))+vec3f(0.52)*spec,1.0);
+}`;
+
+function cube(){
+    const data=[];
+    for(let axis=0;axis<3;axis++){
+        for(const sign of [-1,1]){
+            const normal=[0,0,0];
+            normal[axis]=sign;
+            for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){
+                const p=normal.slice();
+                p[(axis+1)%3]=sign*a;
+                p[(axis+2)%3]=b;
+                data.push(...p,...normal);
+            }
+        }
+    }
+    return new Float32Array(data);
+}
+async function render(signal){
+    if(!navigator.gpu) throw new Error('WebGPU unavailable');
+    const adapter=await navigator.gpu.requestAdapter();
+    if(!adapter) throw new Error('No WebGPU adapter');
+    const fallback=adapter.info?.isFallbackAdapter??adapter.isFallbackAdapter??null;
+    const device=await adapter.requestDevice();
+    const errors=[];
+    device.onuncapturederror=e=>{if(!errors.length)errors.push(e.error.message)};
+    const canvas=document.createElement('canvas');
+    const width=canvas.width=1920,height=canvas.height=1080,count=4096;
+    viewport.prepend(canvas);
+    const context=canvas.getContext('webgpu');
+    signal.addEventListener('abort',()=>{context?.unconfigure();device.destroy()});
+    const format=navigator.gpu.getPreferredCanvasFormat();
+    const usage=GPUTextureUsage.RENDER_ATTACHMENT;
+    context.configure({device,format,alphaMode:'opaque',usage:usage|GPUTextureUsage.COPY_SRC});
+    const depth=device.createTexture({size:[width,height],format:'depth24plus',usage});
+    const module=device.createShaderModule({code:shader});
+    const geometry=cube();
+    const mesh=device.createBuffer({size:geometry.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+    device.queue.writeBuffer(mesh,0,geometry);
+    const instances=device.createBuffer({size:count*16,usage:GPUBufferUsage.STORAGE});
+    const stepPhysics=suspension(count);
+    const heights=device.createBuffer({size:count*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    const clock=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const compute=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'orbit'}});
+    const draw=await device.createRenderPipelineAsync({
+        layout:'auto',
+        vertex:{module,entryPoint:'vertex',buffers:[{arrayStride:24,attributes:[
+            {shaderLocation:0,offset:0,format:'float32x3'},
+            {shaderLocation:1,offset:12,format:'float32x3'}]}]},
+        fragment:{module,entryPoint:'shade',targets:[{format}]},
+        primitive:{topology:'triangle-list'},
+        depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'}
+    });
+    const bindings=(pipeline,list)=>device.createBindGroup({
+        layout:pipeline.getBindGroupLayout(0),
+        entries:list.map(([binding,buffer])=>({binding,resource:{buffer}}))
+    });
+    const control=bindings(compute,[[0,clock],[1,instances],[3,heights]]);
+    const objects=bindings(draw,[[2,instances]]);
+    const now=new Float32Array(4);
+    function frame(t,readback){
+        now[0]=t;
+        device.queue.writeBuffer(clock,0,now);
+        device.queue.writeBuffer(heights,0,stepPhysics());
+        const texture=context.getCurrentTexture();
+        const encoder=device.createCommandEncoder();
+        const step=encoder.beginComputePass();
+        step.setPipeline(compute);
+        step.setBindGroup(0,control);
+        step.dispatchWorkgroups(count/64);
+        step.end();
+        const view=encoder.beginRenderPass({
+            colorAttachments:[{view:texture.createView(),clearValue:[0.016,0.028,0.08,1],loadOp:'clear',storeOp:'store'}],
+            depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'discard'}
+        });
+        view.setPipeline(draw);
+        view.setVertexBuffer(0,mesh);
+        view.setBindGroup(0,objects);
+        view.draw(36,count);
+        view.end();
+        if(readback)encoder.copyTextureToBuffer({texture,origin:[0,540,0]},
+            {buffer:readback,bytesPerRow:width*4},[width,1,1]);
+        device.queue.submit([encoder.finish()]);
+        if(errors.length)throw new Error(errors[0]);
+    }
+    const raf=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    // Read two scan lines outside the timed loop to catch a blank or static draw.
+    async function pixels(t){
+        await raf();
+        const buffer=device.createBuffer({size:width*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+        frame(t,buffer);
+        await buffer.mapAsync(GPUMapMode.READ);
+        const copy=new Uint32Array(buffer.getMappedRange()).slice();
+        buffer.unmap();
+        buffer.destroy();
+        return copy;
+    }
+    const a=await pixels(0),b=await pixels(1);
+    const changed=a.filter((color,i)=>color!==b[i]).length;
+    if(changed<50)throw new Error('Readback was blank or static');
+    const anchor=performance.now();
+    let before,first;
+    const intervals=[];
+    while(!signal.aborted){
+        const t=await raf();
+        if(signal.aborted)throw new Error('aborted');
+        frame((t-anchor)/1000);
+        if(t-anchor<1200)continue;
+        if(before!==undefined)intervals.push(t-before);
+        first??=t;
+        before=t;
+        if(t-first>=(mixed?60000:12000))break;
+    }
+    await device.queue.onSubmittedWorkDone();
+    const drain=performance.now()-before;
+    if(errors.length)throw new Error(errors[0]);
+    intervals.sort((a,b)=>a-b);
+    const pct=p=>round(intervals[Math.ceil(intervals.length*p)-1]);
+    return {width,height,instances:count,triangles:count*12,fallback,
+        changed_pixels:changed,frames:intervals.length,elapsed_ms:round(before-first),
+        fps:round(intervals.length*1000/(before-first)),p50_ms:pct(.50),p95_ms:pct(.95),
+        p99_ms:pct(.99),over_25ms:intervals.filter(n=>n>25).length,drain_ms:round(drain)};
+}
+async function simultaneous(signal){
+    const [graphics,video]=await Promise.all([render(signal),play('sustained.mp4',signal)]);
+    return {graphics,video};
+}
+async function main(){
+    if(mixed){
+        await measure('mixed','WebGPU and 1080p60 video · 60 seconds',simultaneous);
+    }else{
+        for(const [name,title] of [['motion.mp4','1080p60 · H.264'],['motion.webm','1080p60 · VP9'],['large.mp4','4K60 · H.264']]){
+            await measure(name,title,signal=>play(name,signal));
+        }
+        if(!countFrames)await measure('webgpu','WebGPU · 4,096 objects',render);
+    }
+    stage.textContent='Complete';
+    detail.textContent='You can close this tab';
+    await send('finish',{done:true});
+}
+main().catch(()=>{detail.textContent='Test could not finish'});
+</script>

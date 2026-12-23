@@ -238,6 +238,15 @@ static void mount(NSWindow *w) {
 
     [s.panel removeFromSuperview];
     [root addSubview:s.panel positioned:NSWindowBelow relativeTo:s.viewport];
+    // The GPUI controls redraw on input. Keep their drawable pool separate
+    // from Chromium's video, WebGPU and page compositor surfaces.
+    if ([s.panel.layer isKindOfClass:CAMetalLayer.class]) {
+        CAMetalLayer *controls=(CAMetalLayer *)s.panel.layer;
+        controls.maximumDrawableCount=2;
+#ifdef COVE_WINDOW_TEST
+        fprintf(stderr,"COVE panel buffers=%lu\n",(unsigned long)controls.maximumDrawableCount);
+#endif
+    }
     [surfaces setObject:s forKey:w];
     creating=NO;
     layout(s);
