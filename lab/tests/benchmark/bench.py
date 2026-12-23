@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
-from fixture import fixture
+from fixture import COUNT_REFRESHES, fixture
 from groups import members
 from metrics import detail
 
@@ -118,6 +118,49 @@ setTimeout(async()=>{
     return ext
 
 
+def hidden_fixture(sidebar, tmp, server, inputs):
+    """Create nine inactive tabs without briefly presenting them in front."""
+    ext = Path(tmp).resolve() / "sidebar"
+    shutil.copytree(sidebar, ext)
+    manifest = json.loads((ext / "manifest.json").read_bytes())
+    manifest["host_permissions"] = ["http://127.0.0.1/*"]
+    (ext / "manifest.json").write_text(json.dumps(manifest))
+    server.start = threading.Event()
+    server.gate = "/" + secrets.token_hex(24)
+    server.check = "/" + secrets.token_hex(24)
+    server.scans = None
+    origin = "http://" + server.authority
+    with (ext / "worker.js").open("a") as worker:
+        worker.write(COUNT_REFRESHES)
+        worker.write(
+            """
+chrome.runtime.onInstalled.addListener(async () => {
+    if (!(await fetch(GATE)).ok) return;
+    const [front] = await chrome.tabs.query({active:true,currentWindow:true});
+    if (!front) return;
+    scans = 0;
+    const urls = INPUTS;
+    const last = urls.pop();
+    const selected = new Promise(resolve=>setTimeout(resolve,2000));
+    const opened = await Promise.all(urls.map(url=>chrome.tabs.create({
+        url,active:false,windowId:front.windowId
+    })));
+    if (opened.some(t=>t.active)) return;
+    await selected;
+    await chrome.tabs.update(front.id,{url:last,active:true});
+    await new Promise(resolve=>setTimeout(resolve,105000));
+    const tabs = await Promise.all([front,...opened].map(t=>chrome.tabs.get(t.id)));
+    if (tabs.every((t,i)=>t.active===(i===0) && web(t) && !t.discarded)) {
+        await fetch(CHECK+'/'+scans);
+    }
+});
+""".replace("GATE", json.dumps(origin + server.gate))
+            .replace("INPUTS", json.dumps(inputs))
+            .replace("CHECK", json.dumps(origin + server.check))
+        )
+    return ext
+
+
 class TestServer(ThreadingHTTPServer):
     request_queue_size = 32
 
@@ -128,6 +171,17 @@ class Redirect(BaseHTTPRequestHandler):
 
     def do_GET(self):
         s = self.server
+        if hasattr(s, "gate") and self.headers.get("Host") == s.authority:
+            if self.path == s.gate:
+                self.send_response(204 if s.start.wait(20) else 408)
+                self.end_headers()
+                return
+            path, _, count = self.path.rpartition("/")
+            if path == s.check and count.isdecimal() and len(count) <= 6:
+                s.scans = int(count)
+                self.send_response(204)
+                self.end_headers()
+                return
         if (
             hasattr(s, "confirm")
             and self.path.startswith(s.confirm + "/")
@@ -183,6 +237,10 @@ def probe(build):
                     ext = None
                     if "--sleep" in sys.argv:
                         ext = sleep_fixture(contents / "Resources/sidebar", tmp, web)
+                    if "--created-hidden" in sys.argv:
+                        ext = hidden_fixture(
+                            contents / "Resources/sidebar", tmp, web, inputs
+                        )
                     cmd = fixture(
                         contents,
                         profile,
@@ -190,6 +248,7 @@ def probe(build):
                         control="--control" in sys.argv,
                         previous="--previous-flags" in sys.argv,
                         lab033="--lab-033" in sys.argv,
+                        lab034="--lab-034" in sys.argv,
                     )
                 process = subprocess.Popen(
                     cmd,
@@ -219,9 +278,12 @@ def probe(build):
                         timeout=10,
                     )
 
-            dispatch(inputs[:-1])
-            time.sleep(max(0, b[0] + 2 - time.monotonic()))
-            dispatch(inputs[-1:])
+            if "--created-hidden" in sys.argv:
+                web.start.set()
+            else:
+                dispatch(inputs[:-1])
+                time.sleep(max(0, b[0] + 2 - time.monotonic()))
+                dispatch(inputs[-1:])
 
             def wait_to(n):
                 time.sleep(max(0, b[0] + n - time.monotonic()))
@@ -243,6 +305,8 @@ def probe(build):
                     file=sys.stderr,
                     flush=True,
                 )
+                if "--created-hidden" in sys.argv:
+                    raise RuntimeError("Incomplete background launch")
             wait_to(25)
             settled = [sample(pid)]
             titles = []
@@ -292,10 +356,22 @@ def probe(build):
                     wait_to(n)
                     late.append(sample(pid))
                 result["late_55_115"] = usage(late[0], late[-1])
+                # Preserve per-role timing so a late burst can be compared
+                # with memory released by the corresponding process group.
+                timeline = settled + late[1:]
+                result["intervals_25_115"] = [
+                    usage(timeline[j - 1], timeline[j]) for j in range(1, len(timeline))
+                ]
                 result["late_windows"] = [
                     usage(late[j - 1], late[j])["total"] for j in range(1, len(late))
                 ]
                 result["late_rss_mib"] = [mem(s)["rss_mib"] for s in late]
+            if "--created-hidden" in sys.argv:
+                assert web.scans, (
+                    "Could not confirm nine inactive pages and one active page"
+                )
+                result["created_hidden"] = 9
+                result["workspace_reads"] = web.scans
             if "--sleep" in sys.argv:
                 count, asleep, when = web.sleep_result
                 assert count == 10 and asleep > 0 and 55 < when - b[0] < 75
@@ -372,11 +448,14 @@ if __name__ == "__main__":
         ["lab"],
         ["lab", "--control"],
         ["lab", "--lab-033"],
+        ["lab", "--lab-034"],
+        ["lab", "--created-hidden"],
+        ["lab", "--lab-034", "--created-hidden"],
         ["lab", "--previous-flags"],
         ["lab", "--sleep"],
     ):
         raise SystemExit(
-            "Usage: python3 bench.py [cove | lab [--control | --lab-033 | --previous-flags | --sleep] | safari]"
+            "Usage: python3 bench.py [cove | lab [--control | --lab-034 [--created-hidden] | --created-hidden | --lab-033 | --previous-flags | --sleep] | safari]"
         )
     extended = True
     probe(sys.argv[1])

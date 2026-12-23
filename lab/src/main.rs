@@ -30,9 +30,10 @@ const BROWSER_FLAGS: &[&str] = &[
     // Let Blink decide timer eligibility. The shorter grace period targets
     // pages hidden while loading. Limit strongly retained resources only.
     "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576",
-    // Avoid parallel collection work in background isolates. V8 continues
-    // handling allocation pressure and foreground collection normally.
-    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background",
+    // Let V8 choose collector parallelism. Allow its one low-activity
+    // reduction pass to start sooner, including for initially hidden pages.
+    // This is an isolate setting, not a deadline or a tab suspension policy.
+    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000",
 ];
 
 fn input(arg: &str) -> io::Result<String> {
@@ -232,7 +233,9 @@ mod tests {
             .collect();
         assert_eq!(
             v8,
-            ["--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background"]
+            [
+                "--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000"
+            ]
         );
         let enabled: Vec<_> = BROWSER_FLAGS
             .iter()

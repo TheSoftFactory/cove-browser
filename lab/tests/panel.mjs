@@ -60,6 +60,74 @@ await wait(140);
 assert.deepEqual([...sent.at(-1).closed],[4]);
 console.log('Window snapshots, permissions, privacy, navigation and discard checks passed');
 
+// A noisy background title should have a fixed deadline. Focusing that tab,
+// changing its address or opening a split must bypass the slower path.
+{
+    const pending=new Map();
+    const isolatedChrome={};
+    // Keep the primary panel's event handlers intact.
+    for(const group of ['runtime','tabs','windows','alarms','action','commands']){
+        isolatedChrome[group]={...chrome[group]};
+        for(const key of Object.keys(chrome[group])){
+            if(key.startsWith('on'))isolatedChrome[group][key]=event();
+        }
+    }
+    const snapshots=[];
+    isolatedChrome.runtime.connectNative=()=>({onMessage:event(),onDisconnect:event(),
+        postMessage:m=>snapshots.push(m)});
+    const background={...tabs[2],active:false};
+    isolatedChrome.windows.getAll=async()=>[{id:7,type:'normal',tabs:[background]}];
+    runInNewContext(readFileSync('sidebar/worker.js','utf8'),{chrome:isolatedChrome,URL,
+        setTimeout(fn,ms){pending.set(fn,ms);return fn},clearTimeout(fn){pending.delete(fn)}});
+    async function flush(delay) {
+        assert.deepEqual([...pending.values()],[delay]);
+        const [fn]=pending.keys();
+        pending.delete(fn);
+        fn();
+        await new Promise(resolve=>setImmediate(resolve));
+    }
+    const update=change=>isolatedChrome.tabs.onUpdated.fn(background.id,change,Object.assign(background,change));
+    await flush(85);
+    update({title:'A'});
+    const deadline=[...pending.keys()][0];
+    update({title:'B'});
+    assert.ok(pending.has(deadline));
+    await flush(2000);
+    assert.equal(snapshots.at(-1).tabs[0].title,'B');
+    update({title:'C'});
+    background.active=true;
+    isolatedChrome.tabs.onActivated.fn({tabId:background.id});
+    await flush(85);
+    assert.equal(snapshots.at(-1).tabs[0].title,'C');
+    assert.equal(snapshots.at(-1).tabs[0].active,true);
+    update({title:'D'});
+    await flush(85);
+    background.active=false;
+    update({status:'loading'});
+    await flush(2000);
+    for(const change of [{url:'https://example.net/'},{audible:true},{pinned:true},
+                         {discarded:true},{splitViewId:1},{title:'Visible split'}]){
+        update({title:'E'});
+        update(change);
+        await flush(85);
+    }
+    // Completion order of two slow window reads must not rewind the title.
+    const getAll=isolatedChrome.windows.getAll;
+    let resolveFirst;
+    isolatedChrome.windows.getAll=()=>new Promise(resolve=>{resolveFirst=resolve});
+    background.splitViewId=-1;
+    update({title:'Old title'});
+    await flush(2000);
+    const stale={...background};
+    isolatedChrome.windows.getAll=getAll;
+    update({title:'Latest'});
+    await flush(2000);
+    resolveFirst([{id:7,type:'normal',tabs:[stale]}]);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(snapshots.at(-1).tabs[0].title,'Latest');
+    console.log('Background coalescing, fixed deadline and foreground priority passed');
+}
+
 // A preview stays transient until the active originating tab explicitly
 // requests promotion. Another window must not promote or unsplit it.
 const preview={id:13,windowId:7,url:'https://example.org/preview',active:true,splitViewId:77};

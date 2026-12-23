@@ -4,8 +4,27 @@ import json
 import re
 from pathlib import Path
 
+# Count calls in a disposable copy of the workspace worker. The production
+# worker receives no extra timers, measurement code or network permissions.
+COUNT_REFRESHES = """
+const originalRefresh = refresh;
+let scans = 0;
+refresh = async () => {
+    scans++;
+    await originalRefresh();
+};
+"""
 
-def fixture(contents, home, sidebar=None, control=False, previous=False, lab033=False):
+
+def fixture(
+    contents,
+    home,
+    sidebar=None,
+    control=False,
+    previous=False,
+    lab033=False,
+    lab034=False,
+):
     # Test exactly the lab's embedded build. No reads of a personal keychain.
     if (home / "Local State").exists():
         raise ValueError("This test requires an empty temporary directory")
@@ -13,6 +32,13 @@ def fixture(contents, home, sidebar=None, control=False, previous=False, lab033=
     flags = re.findall(
         r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
     )
+    if lab034:
+        flags = [
+            "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background"
+            if f.startswith("--js-flags=")
+            else f
+            for f in flags
+        ]
     if lab033 or previous or control:
         flags = [
             "--js-flags=--optimize-for-size --memory-reducer-gc-count=1"

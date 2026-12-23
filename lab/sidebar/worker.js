@@ -1,7 +1,7 @@
 // Chromium adapter only. GPUI owns every Cove control. No external message endpoint.
 'use strict';
 let queue=Promise.resolve();
-let port, timer, revision=0, previous='', applying=0;
+let port, timer, backgroundTimer, revision=0, previous='', applying=0;
 const closed=new Set(), hints=new Map(), temporary=new Set();
 const web=t=>t && !t.incognito && /^https?:\/\//.test(t.url||'');
 const clean=s=>String(s||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,128);
@@ -18,11 +18,23 @@ function canSleep(t) {
 }
 function schedule(){
     revision++;
+    if(backgroundTimer){
+        clearTimeout(backgroundTimer);
+        backgroundTimer=null;
+    }
     if(!port||timer)return;
     timer=setTimeout(()=>{timer=null;refresh().catch(()=>{});},85);
 }
+// One read for all background title/loading changes. Do not reset the deadline
+// on every poll or invalidate an in-flight activation snapshot. A regular read
+// always includes these changes and takes priority.
+function scheduleBackground(){
+    if(!port||timer||backgroundTimer)return;
+    backgroundTimer=setTimeout(()=>{backgroundTimer=null;refresh().catch(()=>{});},2000);
+}
 async function refresh(){
-    const serial=revision;
+    // An older asynchronous read cannot overwrite a newer snapshot.
+    const serial=++revision;
     const windows=await chrome.windows.getAll({populate:true,windowTypes:['normal','popup']});
     if(!port||serial!==revision||applying)return;
     const tabs=[], geometry=[];
@@ -203,7 +215,11 @@ function connect(){
 for(const e of [chrome.tabs.onCreated,chrome.tabs.onActivated,chrome.tabs.onMoved,chrome.tabs.onAttached,
         chrome.windows.onBoundsChanged,chrome.windows.onFocusChanged,chrome.windows.onCreated,chrome.windows.onRemoved])e.addListener(schedule);
 chrome.tabs.onUpdated.addListener((id,change,t)=>{
-    if(['url','title','status','pinned','discarded','audible','autoDiscardable','splitViewId'].some(k=>k in change))schedule();
+    if(['url','pinned','discarded','audible','autoDiscardable','splitViewId'].some(k=>k in change))schedule();
+    else if('title' in change||'status' in change){
+        if(t.active===false&&!(t.splitViewId>=0)&&web(t))scheduleBackground();
+        else schedule();
+    }
     if(change.status==='complete'&&web(t))styles().then(list=>{if(list.length)return decorate(t)});
 });
 chrome.tabs.onRemoved.addListener((id,info)=>{
