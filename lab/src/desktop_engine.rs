@@ -393,6 +393,24 @@ pub fn ensure(data: &Path, progress: impl Fn(u64, u64)) -> Result<PathBuf> {
         cfg!(target_arch = "x86_64"),
         "This Chromium package requires x86-64"
     );
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // Some Linux distributions allow user namespaces only for specific
+        // installed programs. Never grant this to a per-user writable path.
+        let system = PathBuf::from(format!("/opt/cove-lab-{}", ENGINE.tag));
+        if system.try_exists()? {
+            for path in [system.clone(), system.join(ENGINE.binary)] {
+                let info = metadata(&path)?;
+                ensure!(
+                    info.uid() == 0 && info.mode() & 0o022 == 0,
+                    "Invalid system Chromium permissions"
+                );
+            }
+            verify(&system).context("Reinstall the system Cove Lab engine")?;
+            return Ok(system.join(ENGINE.binary));
+        }
+    }
     let adjacent = std::env::current_exe()?.with_file_name(ENGINE.asset);
     install(data, &adjacent, progress)
 }

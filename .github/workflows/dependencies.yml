@@ -4,9 +4,9 @@ on:
   schedule:
     - cron: '17 7 * * 2'
   push:
-    paths: ['lab/Cargo.toml', 'lab/Cargo.lock', 'tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
+    paths: ['lab/Cargo.toml', 'lab/Cargo.lock', 'lab/desktop/Cargo.toml', 'lab/desktop/Cargo.lock', 'tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
   pull_request:
-    paths: ['lab/Cargo.toml', 'lab/Cargo.lock', 'tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
+    paths: ['lab/Cargo.toml', 'lab/Cargo.lock', 'lab/desktop/Cargo.toml', 'lab/desktop/Cargo.lock', 'tools/webauthn/package*.json', 'Cargo.toml', 'Cargo.lock', '.github/workflows/dependencies.yml']
 permissions:
   contents: read
 jobs:
@@ -25,3 +25,6 @@ jobs:
       # packages. Keep them visible. All other advisory classes must pass.
       - run: cargo audit --file lab/Cargo.lock --deny warnings --ignore RUSTSEC-2024-0436 --ignore RUSTSEC-2026-0192
       - run: cargo audit --file lab/Cargo.lock
+      # The desktop platform layer also pulls in three unmaintained D-Bus crates.
+      - run: cargo audit --file lab/desktop/Cargo.lock --deny warnings --ignore RUSTSEC-2024-0436 --ignore RUSTSEC-2026-0192 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0372
+      - run: cargo audit --file lab/desktop/Cargo.lock

@@ -67,7 +67,6 @@ pub fn transient(raw: &str) -> bool {
                     | "otp"
                     | "signature"
                     | "sig"
-                    | "x_amz_credential"
                     | "code_verifier"
                     | "code_challenge"
                     | "oauth_verifier"
@@ -87,9 +86,8 @@ pub fn transient(raw: &str) -> bool {
                     | "samlart"
                     | "session_state"
                     | "webauthn"
-                    | "x_goog_credential"
-                    | "x_goog_signature"
             ) || key.ends_with("_token")
+                || key.ends_with("_credential")
                 || key.ends_with("_signature")
                 || key.ends_with("_secret")
         })
@@ -259,6 +257,8 @@ mod tests {
             "?idToken=test",
             "?client_assertion=example",
             "?X-Goog-Credential=example",
+            "?X-Amz-Credential=example",
+            "?signed_credential=example",
         ] {
             assert!(
                 transient(&format!("https://example.org/{query}")),

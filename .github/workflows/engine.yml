@@ -14,3 +14,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B lab/mac/engine.py
+      - run: python3 -B lab/desktop/check_engine.py
