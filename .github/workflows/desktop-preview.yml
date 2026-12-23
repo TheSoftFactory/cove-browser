@@ -1,8 +1,8 @@
-name: Chromium desktop
+name: Chromium Windows compatibility
 on:
   workflow_dispatch:
   push:
-    branches: [main, port/desktop]
+    branches: [port/windows-2022]
     paths: ['lab/**', 'src/**', 'tools/publication.py', '.github/workflows/desktop-preview.yml']
 permissions:
   contents: read
@@ -15,10 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            file: Cove-Lab-Linux-x64
-            suffix: ''
-          - os: windows-2025
+          - os: windows-2022
             file: Cove-Lab-Windows-x64.exe
             suffix: '.exe'
     runs-on: ${{ matrix.os }}
@@ -29,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 31973d5ea5745e86176d2a6cd768850c3e804621
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
