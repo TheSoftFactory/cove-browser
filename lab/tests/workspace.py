@@ -188,6 +188,9 @@ chrome.runtime.onInstalled.addListener(async()=>{
     raw = (tmp / "desk/session.json").read_text()
     state = json.loads(raw)
     if os.environ.get("COVE_TEST_GESTURES"):
+        released = lines.index("COVE scene released")
+        assert "COVE scene decoded" in lines[:released]
+        assert "COVE scene decoded" in lines[released + 1 :]
         assert {"/typed-external", "/blank"} <= site.hits
         assert {
             "/typed",

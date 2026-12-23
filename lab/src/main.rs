@@ -27,9 +27,12 @@ const BROWSER_FLAGS: &[&str] = &[
     // GPUI owns address suggestions. Avoid an idle WebUI renderer for the
     // hidden address bar. Keep Chromium’s omnibox and its navigation APIs.
     "--disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication,ChromeWhatsNewUI,SpareRendererForSitePerProcess,Prerender2,WebUIOmniboxPopup",
-    // Bound scheduled V8 memory-reduction work per cycle. Ordinary
-    // allocation-triggered collections and background task policy stay on.
-    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1",
+    // Let Blink decide timer eligibility. The shorter grace period targets
+    // pages hidden while loading. Limit strongly retained resources only.
+    "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576",
+    // Avoid parallel collection work in background isolates. V8 continues
+    // handling allocation pressure and foreground collection normally.
+    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background",
 ];
 
 fn input(arg: &str) -> io::Result<String> {
@@ -227,14 +230,32 @@ mod tests {
             .iter()
             .filter_map(|s| s.strip_prefix("--js-flags="))
             .collect();
-        assert_eq!(v8, ["--optimize-for-size --memory-reducer-gc-count=1"]);
+        assert_eq!(
+            v8,
+            ["--optimize-for-size --memory-reducer-gc-count=1 --single-threaded-gc-in-background"]
+        );
+        let enabled: Vec<_> = BROWSER_FLAGS
+            .iter()
+            .filter_map(|s| s.strip_prefix("--enable-features="))
+            .flat_map(|s| s.split(','))
+            .collect();
+        assert_eq!(
+            enabled,
+            [
+                "IntensiveWakeUpThrottling:grace_period_seconds/15",
+                "MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576"
+            ]
+        );
         for arg in BROWSER_FLAGS {
             assert!(
                 !arg.contains("site-isolation")
                     && !arg.contains("renderer-process-limit")
                     && !arg.contains("single-process")
                     && !arg.contains("Freeze")
-                    && !arg.contains("Throttling")
+                    && !arg.contains("Discard")
+                    && !arg.contains("ForegroundTimers")
+                    && !arg.contains("disable-background-timer-throttling")
+                    && !arg.contains("disable-renderer-backgrounding")
             );
         }
     }

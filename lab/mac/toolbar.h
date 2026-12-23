@@ -1,7 +1,7 @@
 // Only walk the browser's own frame. Documents, web areas, popovers, sheets,
 // and extension UI are not sources of chrome commands or address text.
 struct BrowserControls {
-    __strong id toolbar=nil, address=nil, site=nil, extensions=nil, tabs=nil, appMenu=nil;
+    __strong id toolbar=nil, address=nil, site=nil, extensions=nil, tabs=nil, appMenu=nil, pinGroup=nil;
     __strong NSMutableArray *actions=[NSMutableArray array], *rows=[NSMutableArray array];
     bool incognito=false,includeRows=true;
     int remaining=150;
@@ -33,6 +33,7 @@ static void readToolbar(id toolbar, BrowserControls &bar) {
         }else if(bar.address && !bar.extensions && buttons.count &&
                  [[buttons.lastObject accessibilityRole] isEqual:NSAccessibilityPopUpButtonRole]){
             // Chromium places its extensions menu after user-pinned actions.
+            bar.pinGroup=item;
             bar.extensions=buttons.lastObject;
             [buttons removeLastObject];
             [bar.actions addObjectsFromArray:buttons];
@@ -68,11 +69,38 @@ static bool addressUnchanged(CoveSurface *s) {
     id current=[s.addressField accessibilityValue];
     return [current isKindOfClass:NSString.class] && [current isEqual:s.lastControls[@"url"]];
 }
+// Check just the extension group on quiet regular windows. Its final popup
+// button opens the menu and isn't a pinned action. Re-scan on ambiguity.
+static bool pinsChanged(CoveSurface *s,CFTimeInterval now) {
+    if(now<s.nextPinsCheck)return false;
+    s.nextPinsCheck=now+(s.browser.keyWindow?3.0:6.0);
+    id group=s.pinGroup;
+    if(!group)return [s.lastControls[@"extensions"] boolValue];
+    NSArray *previous=s.lastControls[@"actions"];
+    NSUInteger index=0;
+    BOOL foundMenu=NO;
+    for(id child in [group accessibilityChildren]){
+        NSString *role=[child accessibilityRole];
+        BOOL menu=[role isEqual:NSAccessibilityPopUpButtonRole];
+        if(!menu && ![role isEqual:NSAccessibilityButtonRole])continue;
+        if(foundMenu)return true;
+        if(index==previous.count){
+            if(!menu)return true;
+            foundMenu=YES;
+            continue;
+        }
+        if(![previous[index++] isEqual:caption(child)])return true;
+    }
+    return !foundMenu;
+}
 static void syncControls(CoveSurface *s,const BrowserControls &bar) {
     s.isPrivate|=bar.incognito;
     s.localRows=s.isPrivate || (bar.includeRows && !rendered_tabs(s.token));
     s.addressField=bar.address;
-    s.nextFrameCheck=CACurrentMediaTime()+(s.browser.keyWindow?3.0:6.0);
+    s.pinGroup=bar.pinGroup;
+    CFTimeInterval now=CACurrentMediaTime();
+    s.nextPinsCheck=now+(s.browser.keyWindow?3.0:6.0);
+    s.nextFrameCheck=now+30.0;
     NSMutableArray *actions=[NSMutableArray array],*tabs=[NSMutableArray array];
     for(id button in bar.actions){
         NSString *title=caption(button);

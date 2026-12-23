@@ -149,7 +149,10 @@ pub fn attach_panel(id: u32) {
 }
 pub fn detach_panel(id: u32) {
     REQUESTED.with_borrow_mut(|set| set.remove(&id));
-    with_panel(id, |_, w, _| w.remove_window());
+    with_panel(id, |_, w, cx| {
+        art::show_scene(id, false, cx);
+        w.remove_window()
+    });
     WINDOWS.with_borrow_mut(|m| m.remove(&id));
     take_panel_damage(id);
     take_menu_action(id);

@@ -1,14 +1,14 @@
-# Cove Lab 0.3.3 for Apple silicon
+# Cove Lab 0.3.4 for Apple silicon
 
 Cove Lab is an experimental native browser built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
 
-**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
+**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.4.md), [0.3.3 measurements](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
 
-Read the [0.3.3 verification notes](VERIFICATION.md) for coverage and limits.
+Read the [0.3.4 verification notes](VERIFICATION.md) for coverage and limits.
 
 ## Try it
 
-Quit earlier Cove Lab versions before opening 0.3.3. Lab 0.3.0, 0.3.1, 0.3.2 and 0.3.3 share a profile. The WebKit preview uses separate storage.
+Quit earlier Cove Lab versions before opening 0.3.4. Lab 0.3.0, 0.3.1, 0.3.2, 0.3.3 and 0.3.4 share a profile. The WebKit preview uses separate storage.
 
 - The sidebar belongs to each browser window. Press ⌘S to hide or restore it. Drag the divider to adjust its width. The clock uses local time. Change to a 24-hour clock in Preferences.
 - Press ⌘T to search, open a tab or run a command. Use the up and down arrows to choose an item, Return to activate and Escape to dismiss. Type `>` to filter commands. Click the GPUI address bar or use ⌘L to edit the current address. Shift+Return opens a regular link or search alongside the active page. Use the sliders beside the address to ask Chromium for site information when available. Search in the Cove bar uses the provider you choose in Preferences.
@@ -34,9 +34,13 @@ Quit earlier Cove Lab versions before opening 0.3.3. Lab 0.3.0, 0.3.1, 0.3.2 and
 
 ## CPU and memory in this build
 
-GPUI already presents the address suggestions. Lab disables the extra Chromium WebUI popup renderer on this pinned engine. Regular windows listen for workspace changes, check the address between updates and periodically refresh the browser frame. Private windows and windows awaiting the workspace connection keep the full local refresh path. Buttons resolve their targets again when pressed. A pin change without a navigation event may take a few seconds to appear.
+When you switch away during the first paint, eligible chained timers in the hidden page can run less frequently after 15 seconds. Chromium still decides which pages and timers qualify. A tab created in the background behaved differently in our test. Pages that poll for updates can show stale information until you bring them back. Lab sets no new tab suspension rule or renderer count limit.
 
-V8 now schedules at most one memory-reduction collection per cycle. Other collections remain enabled. This can leave a larger heap after activity, especially on heavily scripted sites. The application sets no renderer process cap and adds no automatic tab suspension or timer throttling. See the [measurement notes](BENCHMARK-0.3.3.md) for the effect on the ten-page workload.
+Background JavaScript heaps can run their cleanup with fewer concurrent tasks. Blink can keep strong references to up to 4 MiB of reusable resources per cache with a 1 MiB threshold per resource. Large assets may need to be decoded or fetched again. These thresholds do not limit the size of a page or its JavaScript heap.
+
+Five seconds after the last window leaves the Start Page, GPUI releases the shared decoded landscape and requests removal of its texture. The next visit decodes the original artwork again. Regular windows check pinned buttons directly every three seconds when active and six in the background as the run loop wakes. Changes typically appear within that interval. A full check after 30 seconds covers missed signals. A button press always looks up the current target. Private windows continue using full local reads.
+
+See the [measurements and limitations](BENCHMARK-0.3.4.md) before comparing engines.
 
 ## Chrome extensions
 
@@ -97,10 +101,14 @@ python3 tests/runtime.py "$LAB_APP" --idle 75
 
 The window test relinks a temporary copy. It opens regular and private windows, enters and exits macOS full screen twice, clicks an extension action and checks pointer coordinates against a local page. Leave the test windows in focus until it finishes. Set `COVE_TEST_ART` to a private output folder to save disposable window renders. That mode uses a software Chromium compositor so that the current-process capture includes the page. Ordinary tests use the default compositor. To check a real Keychain item on a test Mac, run `python3 tests/storage.py "$LAB_APP"` or supply two successive locally signed builds. This last check uses fresh browser profiles, the persistent Cove-specific item and a synthetic loopback cookie. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
 
-Install psutil 7.2.2 in the Python environment before running benchmarks. To reproduce the 0.3.2 comparison, use the earlier application bundle with the previous settings. The fixture obtains startup switches from this checkout. Using the new bundle with the earlier settings keeps the revised host code and isolates the two launch changes.
+Install psutil 7.2.2 in the Python environment before running benchmarks. The fixture gets the engine switches from this checkout. Use the actual 0.3.3 bundle with `--lab-033` to reproduce the control. Using the same switch on a newer bundle keeps its host changes. The `--previous-flags` option reproduces the older 0.3.2 engine settings.
+
+The background test opens a local page, hides it before the first contentful paint, then reselects it after 40 seconds. Keep the window in front. The second case creates the tab hidden and checks state retention and resumption. To run these checks against 0.3.3, pass its bundle and add `--lab-033`.
 
 ```sh
-LAB_APP="/absolute/path/to/0.3.2/Cove Lab.app" python3 tests/benchmark/bench.py lab --previous-flags > previous-trial.json
+python3 tests/benchmark/background.py "$LAB_APP"
+python3 tests/benchmark/background.py "$LAB_APP" --created-hidden
+LAB_APP="/absolute/path/to/0.3.3/Cove Lab.app" python3 tests/benchmark/bench.py lab --lab-033 > previous-trial.json
 ```
 
 Run each trial separately on an idle machine. Safari must already be running. The Safari trial leaves the ten public pages open in that session and may add history. The sleep experiment runs separately with a temporary copy of the bundled extension.

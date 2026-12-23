@@ -1,16 +1,65 @@
 //! Raster assets exported from Cove's offline scene and icon paths.
-//! Decode once per UI thread and reuse the texture across all windows.
-use gpui::{Img, RenderImage, img};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+//! Share icons across windows. Release the much larger Start Page image
+//! after the last window displaying it has switched to a document.
+use gpui::{App, Img, RenderImage, Task, img};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 thread_local! {
     static ART:RefCell<HashMap<&'static str,Arc<RenderImage>>>=RefCell::default();
+    static SCENE: RefCell<Scene> = RefCell::default();
+}
+
+#[derive(Default)]
+struct Scene {
+    windows: HashSet<u32>,
+    release: Option<Task<()>>,
+}
+
+impl Scene {
+    fn last_hidden(&mut self, id: u32, visible: bool) -> bool {
+        if visible {
+            self.windows.insert(id);
+            // Dropping a pending task cancels the release on rapid switches.
+            self.release = None;
+            false
+        } else {
+            self.windows.remove(&id) && self.windows.is_empty()
+        }
+    }
+}
+
+pub(super) fn show_scene(id: u32, visible: bool, cx: &App) {
+    SCENE.with_borrow_mut(|scene| {
+        if scene.last_hidden(id, visible) {
+            scene.release = Some(cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                cx.update(|cx| {
+                    if SCENE.with_borrow(|scene| scene.windows.is_empty())
+                        && let Some(image) = ART.with_borrow_mut(|cache| cache.remove("landscape"))
+                    {
+                        cx.drop_image(image, None);
+                        #[cfg(feature = "visual-test")]
+                        eprintln!("COVE scene released");
+                    }
+                });
+            }));
+        }
+    });
 }
 pub(super) fn art(key: &'static str) -> Img {
     ART.with_borrow_mut(|cache| {
         img(cache
             .entry(key)
             .or_insert_with(|| {
+                #[cfg(feature = "visual-test")]
+                if key == "landscape" {
+                    eprintln!("COVE scene decoded");
+                }
                 let bytes: &[u8] = match key {
                     "archive" => include_bytes!("../art/archive.png"),
                     "back" => include_bytes!("../art/back.png"),
@@ -75,4 +124,23 @@ pub(super) fn art(key: &'static str) -> Img {
             })
             .clone())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_only_after_last_scene_leaves() {
+        let mut s = Scene::default();
+        assert!(!s.last_hidden(7, true));
+        assert!(!s.last_hidden(7, true));
+        assert!(!s.last_hidden(9, true));
+        assert!(!s.last_hidden(7, false));
+        assert!(!s.last_hidden(7, false));
+        assert!(s.last_hidden(9, false));
+        assert!(!s.last_hidden(9, false));
+        assert!(!s.last_hidden(7, true));
+        assert!(s.last_hidden(7, false));
+    }
 }

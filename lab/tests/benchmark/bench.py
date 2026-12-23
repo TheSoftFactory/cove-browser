@@ -189,6 +189,7 @@ def probe(build):
                         ext,
                         control="--control" in sys.argv,
                         previous="--previous-flags" in sys.argv,
+                        lab033="--lab-033" in sys.argv,
                     )
                 process = subprocess.Popen(
                     cmd,
@@ -260,7 +261,9 @@ def probe(build):
                 "tuning": [
                     s
                     for s in cmd
-                    if s.startswith(("--js-flags=", "--disable-features="))
+                    if s.startswith(
+                        ("--js-flags=", "--disable-features=", "--enable-features=")
+                    )
                 ]
                 if build == "lab"
                 else [],
@@ -271,6 +274,7 @@ def probe(build):
                     round(1000 * (web.hits[k] - b[0])) for k in sorted(web.hits)
                 ],
                 "first15": usage(b, c),
+                "transition_15_25": usage(c, settled[0]),
                 "titles": titles,
                 "loaded": mem(settled[-1]),
                 "settled": usage(settled[0], settled[-1]),
@@ -367,11 +371,12 @@ if __name__ == "__main__":
         ["cove"],
         ["lab"],
         ["lab", "--control"],
+        ["lab", "--lab-033"],
         ["lab", "--previous-flags"],
         ["lab", "--sleep"],
     ):
         raise SystemExit(
-            "Usage: python3 bench.py [cove | lab [--control | --previous-flags | --sleep] | safari]"
+            "Usage: python3 bench.py [cove | lab [--control | --lab-033 | --previous-flags | --sleep] | safari]"
         )
     extended = True
     probe(sys.argv[1])

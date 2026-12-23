@@ -788,6 +788,7 @@ impl Render for Panel {
             u32::from(self.home())
         };
         crate::MODES.with_borrow_mut(|m| m.insert(self.id, mode));
+        crate::art::show_scene(self.id, mode > 0 && self.win != 0, ui.cx);
         let (a, b) = if self.win == 0 {
             (0xdadced, 0xe9e6ef)
         } else {

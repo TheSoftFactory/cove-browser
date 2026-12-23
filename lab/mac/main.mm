@@ -17,10 +17,10 @@ extern "C" void AperitifCheckInitialized(void);
 @property(nonatomic,strong) NSView *page,*viewport,*documents;
 @property(nonatomic) CGFloat trim;
 @property(nonatomic) BOOL isPrivate,transition,ready;
-@property(nonatomic) CFTimeInterval nextSync,nextFrameCheck;
-// This weak reference is only an invalidation hint. A click always retrieves
+@property(nonatomic) CFTimeInterval nextSync,nextPinsCheck,nextFrameCheck;
+// Weak references are only invalidation hints. A click always retrieves
 // its target from the current frame, never from a previous observation.
-@property(nonatomic,weak) id addressField;
+@property(nonatomic,weak) id addressField,pinGroup;
 @property(nonatomic) BOOL localRows;
 @property(nonatomic,copy) NSDictionary *lastControls;
 @property(nonatomic) uint32_t token;
@@ -302,7 +302,7 @@ static void observe(void){
                 if(now>=s.nextSync){
                     s.nextSync=now+(s.browser.keyWindow?0.20:1.0);
                     check=check || s.localRows || !s.ready || s.transition ||
-                        now>=s.nextFrameCheck || !addressUnchanged(s);
+                        now>=s.nextFrameCheck || !addressUnchanged(s) || pinsChanged(s,now);
                 }
                 if(check && s.browser.visible){
                     BrowserControls bar;
