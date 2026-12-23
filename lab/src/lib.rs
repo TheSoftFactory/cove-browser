@@ -1,9 +1,18 @@
 //! Chromium owns NSApplication. Each browser surface owns a GPUI root view.
 mod art;
 pub mod desk;
+#[cfg(not(target_os = "macos"))]
+mod desktop_engine;
+#[cfg(not(target_os = "macos"))]
+pub mod desktop_host;
 mod extensions;
+#[cfg(target_os = "macos")]
 mod host;
 mod panel;
+#[cfg(target_os = "macos")]
+pub mod updates;
+#[cfg(not(target_os = "macos"))]
+#[path = "desktop_updates.rs"]
 pub mod updates;
 #[rustfmt::skip]
 #[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
@@ -126,6 +135,7 @@ fn with_panel<T: Default>(
             .unwrap_or_default()
     })
 }
+#[cfg(target_os = "macos")]
 pub fn attach_panel(id: u32) {
     APP.with(|app| {
         let app = app.get_or_init(panel::run);

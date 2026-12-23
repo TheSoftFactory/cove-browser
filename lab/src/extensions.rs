@@ -174,6 +174,7 @@ mod tests {
             );
             assert!(artwork(&root, &json!("../0/icon.png")).is_none());
             assert!(artwork(&root, &json!(root.join("icon.png"))).is_none());
+            #[cfg(unix)]
             std::os::unix::fs::symlink(root.join("icon.png"), root.join("link.png")).unwrap();
             assert!(artwork(&root, &json!("link.png")).is_none());
             fs::write(root.join("large.png"), vec![0u8; 512 * 1024 + 1]).unwrap();

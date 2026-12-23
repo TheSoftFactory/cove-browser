@@ -777,7 +777,9 @@ impl Ui<'_, '_> {
     }
 }
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(not(target_os = "macos"))]
+        self.desktop_layout(_window, cx);
         let ui = Ui {
             cx,
             serial: Cell::new(0),
@@ -794,43 +796,68 @@ impl Render for Panel {
         } else {
             THEMES[num(&self.room()["theme"]) as usize % 6]
         };
-        div()
-            .relative()
-            .size_full()
-            .flex()
-            .bg(background(a, b))
-            .font_family(".SystemUIFont")
-            .text_color(rgb(INK))
-            .text_size(px(13.5))
-            .when(self.width > 0, |s| s.child(ui.sidebar(self)))
-            .when(mode > 0 && self.win != 0, |s| s.child(ui.start(self)))
-            .when(mode > 0 && self.win == 0, |s| {
-                s.child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .my(px(7.))
-                        .mr(px(7.))
-                        .bg(rgb(0xe8e6f4))
-                        .rounded(px(16.)),
-                )
-            })
-            .when(mode == 0, |s| s.child(ui.toolbar(self)))
-            .when(!self.notice.is_empty() && mode != 2, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .bottom(px(51.))
-                        .left(px(9.))
-                        .p_2()
-                        .w(px(226.))
-                        .bg(rgb(0xffffff))
-                        .rounded(px(10.))
-                        .shadow_sm()
-                        .text_size(px(12.))
-                        .child(clean(&self.notice)),
-                )
-            })
-            .when(mode == 2, |s| s.child(ui.dialog(self)))
+        let base = div().relative().size_full().flex().bg(background(a, b));
+        #[cfg(not(target_os = "macos"))]
+        let base = self.desktop_input(base, ui.cx);
+        base.font_family(if cfg!(windows) {
+            "Segoe UI"
+        } else if cfg!(target_os = "linux") {
+            "DejaVu Sans"
+        } else {
+            ".SystemUIFont"
+        })
+        .text_color(rgb(INK))
+        .text_size(px(13.5))
+        .when(self.width > 0, |s| s.child(ui.sidebar(self)))
+        .when(mode > 0 && self.win != 0, |s| s.child(ui.start(self)))
+        .when(mode > 0 && self.win == 0, |s| {
+            s.child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .my(px(7.))
+                    .mr(px(7.))
+                    .bg(rgb(0xe8e6f4))
+                    .rounded(px(16.)),
+            )
+        })
+        .when(mode == 0, |s| s.child(ui.toolbar(self)))
+        .when(!self.notice.is_empty() && mode != 2, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .bottom(px(51.))
+                    .left(px(9.))
+                    .p_2()
+                    .w(px(226.))
+                    .bg(rgb(0xffffff))
+                    .rounded(px(10.))
+                    .shadow_sm()
+                    .text_size(px(12.))
+                    .child(clean(&self.notice)),
+            )
+        })
+        .when(mode == 2, |s| s.child(ui.dialog(self)))
+        .when_some(self.launch_status(), |s, text| {
+            s.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .items_center()
+                    .bg(rgb(0xececf8))
+                    .child(icon("cove", 52.))
+                    .child(
+                        div()
+                            .mt_4()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Cove Lab"),
+                    )
+                    .child(div().mt_2().max_w(px(540.)).child(text)),
+            )
+        })
     }
 }

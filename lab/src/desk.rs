@@ -85,7 +85,9 @@ impl Desk {
             if security::transient(&url) {
                 return Err("Open authentication links in the originating profile".into());
             }
-            let exe = std::env::current_exe()?.with_file_name("cove-lab");
+            let exe = std::env::current_exe()?;
+            #[cfg(target_os = "macos")]
+            let exe = exe.with_file_name("cove-lab");
             let mut child = std::process::Command::new(exe)
                 .env("COVE_LAB_IDENTITY", profile.to_string())
                 .arg(url)

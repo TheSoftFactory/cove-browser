@@ -1,10 +1,13 @@
+#[cfg(target_os = "macos")]
 use crate::wire;
-use gpui::{
-    App, Bounds, Context, FontWeight, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, point, prelude::*, px, rgb, size,
-};
+#[cfg(target_os = "macos")]
+use gpui::{App, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions};
+use gpui::{Bounds, Context, FontWeight, Window, div, point, prelude::*, px, rgb, size};
+#[cfg(target_os = "macos")]
+use std::thread;
+
 use serde_json::{Value, json};
-use std::{cell::Cell, rc::Rc, thread};
+use std::{cell::Cell, rc::Rc};
 #[path = "controls.rs"]
 mod controls;
 
@@ -90,8 +93,14 @@ pub(crate) struct Panel {
     icon_labels: Vec<String>,
     pub(crate) toolbar_action: Option<Value>,
     drag: Option<u64>,
+    #[cfg(not(target_os = "macos"))]
+    desktop: Option<crate::desktop_host::View>,
 }
 impl Panel {
+    #[cfg(target_os = "macos")]
+    fn launch_status(&self) -> Option<String> {
+        None
+    }
     pub(crate) fn repaint(&self, cx: &mut Context<Self>) {
         crate::changed(self.id);
         cx.notify()
@@ -149,6 +158,15 @@ impl Panel {
             return;
         }
         self.win = 0;
+        #[cfg(not(target_os = "macos"))]
+        if let Some(w) = windows
+            .iter()
+            .filter(|v| v["type"] == "normal")
+            .min_by_key(|w| num(&w["id"]))
+        {
+            self.win = num(&w["id"]);
+            return;
+        }
         let candidates: Vec<_> = windows
             .iter()
             .filter(|w| {
@@ -225,6 +243,8 @@ impl Panel {
             "update" => {
                 self.data = crate::SNAPSHOT.with_borrow(Clone::clone);
                 self.bind();
+                #[cfg(not(target_os = "macos"))]
+                self.desktop_snapshot(cx);
             }
             "routeResult" => self.route_result = clean(name(val)),
             "toast" => self.notice = name(val).to_string(),
@@ -251,6 +271,7 @@ impl Panel {
         self.repaint(cx);
     }
 }
+#[cfg(target_os = "macos")]
 pub fn run() -> gpui::ApplicationHandle {
     let (tx, output) = async_channel::bounded(128);
     let (input, rx) = async_channel::bounded(8);
@@ -305,6 +326,7 @@ pub fn run() -> gpui::ApplicationHandle {
         },
     )
 }
+#[cfg(target_os = "macos")]
 pub fn open(id: u32, cx: &mut App) -> gpui::Task<anyhow::Result<WindowHandle<Panel>>> {
     let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1240.), px(800.)));
     let options = WindowOptions {

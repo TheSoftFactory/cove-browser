@@ -1,7 +1,11 @@
 //! A persistent workspace id follows a Chromium tab through navigation, pin
 //! changes, moves and discards. Chrome ids themselves are never stored on disk.
 use super::*;
-use std::{io, os::unix::net::UnixStream, sync::mpsc};
+#[cfg(not(target_os = "macos"))]
+use interprocess::{TryClone, local_socket::Stream as PanelStream};
+#[cfg(target_os = "macos")]
+use std::os::unix::net::UnixStream as PanelStream;
+use std::{io, sync::mpsc};
 
 fn number(v: &Value) -> Id {
     v.as_u64().unwrap_or_default()
@@ -178,7 +182,7 @@ impl Desk {
         self.live = tabs;
         if changed { self.sync() } else { self.render() }
     }
-    fn deliver(&mut self, panel: &mut UnixStream, out: &mut impl io::Write) -> io::Result<()> {
+    fn deliver(&mut self, panel: &mut PanelStream, out: &mut impl io::Write) -> io::Result<()> {
         for mut event in std::mem::take(&mut self.events) {
             let m = &event["value"];
             let command = match event["event"].as_str().unwrap_or_default() {
@@ -228,7 +232,7 @@ impl Desk {
     }
 }
 
-pub fn serve(root: std::path::PathBuf, mut panel: UnixStream) -> Result<(), Box<dyn Error>> {
+pub fn serve(root: std::path::PathBuf, mut panel: PanelStream) -> Result<(), Box<dyn Error>> {
     let mut desk = Desk::open(root)?;
     let mut out = io::stdout().lock();
     let (tx, rx) = mpsc::sync_channel(24);

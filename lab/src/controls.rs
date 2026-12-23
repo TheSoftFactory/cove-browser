@@ -1012,6 +1012,8 @@ impl Ui<'_, '_> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+include!("desktop_panel.rs");
 include!("shell.rs");
 include!("toolbar.rs");
 include!("palette.rs");
