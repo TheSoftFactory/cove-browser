@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 
-def fixture(contents, home, sidebar=None, control=False):
+def fixture(contents, home, sidebar=None, control=False, previous=False):
     # Test exactly the lab's embedded build. No reads of a personal keychain.
     if (home / "Local State").exists():
         raise ValueError("This test requires an empty temporary directory")
@@ -13,6 +13,13 @@ def fixture(contents, home, sidebar=None, control=False):
     flags = re.findall(
         r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
     )
+    if previous or control:
+        flags = [
+            f.replace(",WebUIOmniboxPopup", "").replace(
+                " --memory-reducer-gc-count=1", ""
+            )
+            for f in flags
+        ]
     if control:
         flags = [
             f.replace(",SpareRendererForSitePerProcess,Prerender2", "")

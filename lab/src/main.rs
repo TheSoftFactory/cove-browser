@@ -24,8 +24,12 @@ const BROWSER_FLAGS: &[&str] = &[
     "--disable-breakpad",
     "--disable-crash-reporter",
     "--disable-domain-reliability",
-    "--disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication,ChromeWhatsNewUI,SpareRendererForSitePerProcess,Prerender2",
-    "--js-flags=--optimize-for-size",
+    // GPUI owns address suggestions. Avoid an idle WebUI renderer for the
+    // hidden address bar. Keep Chromium’s omnibox and its navigation APIs.
+    "--disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication,ChromeWhatsNewUI,SpareRendererForSitePerProcess,Prerender2,WebUIOmniboxPopup",
+    // Bound scheduled V8 memory-reduction work per cycle. Ordinary
+    // allocation-triggered collections and background task policy stay on.
+    "--js-flags=--optimize-for-size --memory-reducer-gc-count=1",
 ];
 
 fn input(arg: &str) -> io::Result<String> {
@@ -206,6 +210,33 @@ mod tests {
             input("http://example.org/").unwrap(),
             "https://example.org/"
         );
+    }
+    #[test]
+    fn performance_settings_do_not_suspend_or_merge_pages() {
+        let features = BROWSER_FLAGS
+            .iter()
+            .find_map(|s| s.strip_prefix("--disable-features="))
+            .unwrap();
+        assert!(features.split(',').any(|f| f == "WebUIOmniboxPopup"));
+        assert!(
+            !features
+                .split(',')
+                .any(|f| matches!(f, "SitePerProcess" | "IsolateOrigins"))
+        );
+        let v8: Vec<_> = BROWSER_FLAGS
+            .iter()
+            .filter_map(|s| s.strip_prefix("--js-flags="))
+            .collect();
+        assert_eq!(v8, ["--optimize-for-size --memory-reducer-gc-count=1"]);
+        for arg in BROWSER_FLAGS {
+            assert!(
+                !arg.contains("site-isolation")
+                    && !arg.contains("renderer-process-limit")
+                    && !arg.contains("single-process")
+                    && !arg.contains("Freeze")
+                    && !arg.contains("Throttling")
+            );
+        }
     }
     #[test]
     fn keep_browser_isolation() {

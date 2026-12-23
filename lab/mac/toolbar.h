@@ -3,7 +3,7 @@
 struct BrowserControls {
     __strong id toolbar=nil, address=nil, site=nil, extensions=nil, tabs=nil, appMenu=nil;
     __strong NSMutableArray *actions=[NSMutableArray array], *rows=[NSMutableArray array];
-    bool incognito=false;
+    bool incognito=false,includeRows=true;
     int remaining=150;
 };
 static NSString *caption(id element){
@@ -45,6 +45,7 @@ static void readFrame(id item,int depth,BrowserControls &bar) {
     if([role isEqual:NSAccessibilityTabGroupRole]){
         if(bar.tabs)return;
         bar.tabs=item;
+        if(!bar.includeRows)return;
         for(id child in [item accessibilityChildren]){
             if([[child accessibilityRole]isEqual:NSAccessibilityRadioButtonRole])[bar.rows addObject:child];
             if(bar.rows.count>=1000)break;
@@ -56,11 +57,22 @@ static void readFrame(id item,int depth,BrowserControls &bar) {
         return;
     }
     if(depth && ![role isEqual:NSAccessibilityGroupRole])return;
-    if([item respondsToSelector:@selector(accessibilityChildren)])
-        for(id child in [item accessibilityChildren])readFrame(child,depth+1,bar);
+    if([item respondsToSelector:@selector(accessibilityChildren)]){
+        for(id child in [item accessibilityChildren]){
+            readFrame(child,depth+1,bar);
+            if(bar.tabs && bar.toolbar)break;
+        }
+    }
+}
+static bool addressUnchanged(CoveSurface *s) {
+    id current=[s.addressField accessibilityValue];
+    return [current isKindOfClass:NSString.class] && [current isEqual:s.lastControls[@"url"]];
 }
 static void syncControls(CoveSurface *s,const BrowserControls &bar) {
     s.isPrivate|=bar.incognito;
+    s.localRows=s.isPrivate || (bar.includeRows && !rendered_tabs(s.token));
+    s.addressField=bar.address;
+    s.nextFrameCheck=CACurrentMediaTime()+(s.browser.keyWindow?3.0:6.0);
     NSMutableArray *actions=[NSMutableArray array],*tabs=[NSMutableArray array];
     for(id button in bar.actions){
         NSString *title=caption(button);
@@ -69,7 +81,7 @@ static void syncControls(CoveSurface *s,const BrowserControls &bar) {
     }
     // Private rows are ephemeral values held by this window only. They never
     // traverse the workspace connection, extension or session serializer.
-    if(s.isPrivate||!rendered_tabs(s.token)){
+    if(s.localRows){
         for(id row in bar.rows){
             NSString *title=caption(row);
             [tabs addObject:@{@"title":title.length<=1024?title:@"Tab",

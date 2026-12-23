@@ -17,7 +17,11 @@ extern "C" void AperitifCheckInitialized(void);
 @property(nonatomic,strong) NSView *page,*viewport,*documents;
 @property(nonatomic) CGFloat trim;
 @property(nonatomic) BOOL isPrivate,transition,ready;
-@property(nonatomic) CFTimeInterval nextSync;
+@property(nonatomic) CFTimeInterval nextSync,nextFrameCheck;
+// This weak reference is only an invalidation hint. A click always retrieves
+// its target from the current frame, never from a previous observation.
+@property(nonatomic,weak) id addressField;
+@property(nonatomic) BOOL localRows;
 @property(nonatomic,copy) NSDictionary *lastControls;
 @property(nonatomic) uint32_t token;
 @property(nonatomic) BOOL hidden;
@@ -270,7 +274,8 @@ static void observe(void){
             for(CoveSurface *s in surfaces.objectEnumerator) {
                 if(!s.panel)continue;
                 uint32_t mode=panel_mode(s.token);
-                if(s.input && (!s.browser.keyWindow || !panel_key(s.token,"",16)))finishInput(s);
+                BOOL damage=take_panel_damage(s.token);
+                if(s.input && (!s.browser.keyWindow || (damage && !panel_key(s.token,"",16))))finishInput(s);
                 if(s.mode!=mode){
                     s.mode=mode;
 #ifdef COVE_WINDOW_TEST
@@ -286,13 +291,22 @@ static void observe(void){
                         [s.panel.layer setNeedsDisplay];
                     });
                 }
-                BOOL damage=take_panel_damage(s.token);
                 if(damage)[s.panel.layer setNeedsDisplay];
                 CFTimeInterval now=CACurrentMediaTime();
                 if(s.transition || (s.browser.styleMask & NSWindowStyleMaskFullScreen))hideAccessories(s.browser);
-                if(s.browser.visible && (damage || now>=s.nextSync)){
+                // Regular navigation arrives over the workspace channel. Keep
+                // checking the address between events without enumerating the
+                // hidden toolbar and every tab on each pass. Private/local
+                // windows have no worker, so retain their full refresh path.
+                BOOL check=damage;
+                if(now>=s.nextSync){
                     s.nextSync=now+(s.browser.keyWindow?0.20:1.0);
+                    check=check || s.localRows || !s.ready || s.transition ||
+                        now>=s.nextFrameCheck || !addressUnchanged(s);
+                }
+                if(check && s.browser.visible){
                     BrowserControls bar;
+                    bar.includeRows=s.isPrivate || !rendered_tabs(s.token);
                     readFrame(s.page,0,bar);
                     syncControls(s,bar);
                     fitDocument(s);

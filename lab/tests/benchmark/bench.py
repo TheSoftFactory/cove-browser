@@ -184,7 +184,11 @@ def probe(build):
                     if "--sleep" in sys.argv:
                         ext = sleep_fixture(contents / "Resources/sidebar", tmp, web)
                     cmd = fixture(
-                        contents, profile, ext, control="--control" in sys.argv
+                        contents,
+                        profile,
+                        ext,
+                        control="--control" in sys.argv,
+                        previous="--previous-flags" in sys.argv,
                     )
                 process = subprocess.Popen(
                     cmd,
@@ -253,6 +257,13 @@ def probe(build):
                 "build": build,
                 "control": "--control" in sys.argv,
                 "test_keychain": build == "lab",
+                "tuning": [
+                    s
+                    for s in cmd
+                    if s.startswith(("--js-flags=", "--disable-features="))
+                ]
+                if build == "lab"
+                else [],
                 "baseline": mem(b),
                 "base_cpu": usage(a, b),
                 "requested": len(web.hits),
@@ -356,10 +367,11 @@ if __name__ == "__main__":
         ["cove"],
         ["lab"],
         ["lab", "--control"],
+        ["lab", "--previous-flags"],
         ["lab", "--sleep"],
     ):
         raise SystemExit(
-            "Usage: python3 bench.py [cove | lab [--control | --sleep] | safari]"
+            "Usage: python3 bench.py [cove | lab [--control | --previous-flags | --sleep] | safari]"
         )
     extended = True
     probe(sys.argv[1])
