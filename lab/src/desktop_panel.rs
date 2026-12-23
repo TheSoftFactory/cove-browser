@@ -9,6 +9,31 @@ impl Panel {
         check: Option<std::path::PathBuf>,
     ) -> Self {
         let focus = cx.focus_handle();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let now = jiff::Zoned::now();
+                let formatted = [
+                    now.strftime("%I:%M %p").to_string(),
+                    now.strftime("%H:%M").to_string(),
+                    now.strftime("%A, %B %d").to_string(),
+                ];
+                if this
+                    .update(cx, |panel, cx| {
+                        panel.time = formatted;
+                        if panel.home() {
+                            cx.notify()
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60 - now.second() as u64))
+                    .await;
+            }
+        })
+        .detach();
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |p, w, cx| {
             p.key_window = w.is_window_active();
@@ -192,6 +217,15 @@ impl Panel {
             .on_key_down(cx.listener(|p, ev: &gpui::KeyDownEvent, w, cx| {
                 let key = &ev.keystroke;
                 let mods = key.modifiers;
+                if ev.prefer_character_input
+                    && (p.form.is_some() || p.route_focus.is_some())
+                    && key
+                        .key_char
+                        .as_deref()
+                        .is_some_and(|s| s.chars().any(|c| !c.is_control()))
+                {
+                    return;
+                }
                 let k = match key.key.as_str() {
                     "backspace" => "\u{7f}",
                     "delete" => "\u{f728}",
@@ -232,7 +266,7 @@ impl Panel {
                     };
                     p.key(
                         k,
-                        u32::from(mods.control && alt == 0) | u32::from(mods.shift) * 2 | alt,
+                        u32::from(mods.control && alt == 0) | (u32::from(mods.shift) * 2) | alt,
                         cx,
                     )
                 } else {

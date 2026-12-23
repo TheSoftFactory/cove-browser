@@ -283,10 +283,20 @@ impl Ui<'_, '_> {
         let down = layout.clone();
         let drag = layout.clone();
         let caret = p.caret.clone();
+        #[cfg(not(target_os = "macos"))]
+        let target = p
+            .desktop
+            .as_ref()
+            .filter(|_| active)
+            .map(|v| (v.focus.clone(), self.cx.entity()));
         let height = px(font + 8.);
         let canvas = gpui::canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
+                #[cfg(not(target_os = "macos"))]
+                if let Some((focus, entity)) = target {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
+                }
                 let run = gpui::TextRun {
                     len: text.len(),
                     font: window.text_style().font(),

@@ -52,6 +52,10 @@ impl Panel {
         }
         let raw = name(&self.browser["url"]);
         if raw.is_empty() && self.win != 0 {
+            #[cfg(not(target_os="macos"))]
+            if let Some(origin)=self.here()["origin"].as_str(){
+                return (origin.into(),String::new());
+            }
             return display_address(name(&self.here()["url"]));
         }
         display_address(raw)

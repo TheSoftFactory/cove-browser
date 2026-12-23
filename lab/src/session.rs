@@ -99,6 +99,16 @@ impl Desk {
             let sensitive =
                 url.as_ref().is_some_and(|s| security::transient(s)) || security::transient(&title);
             if sensitive {
+                // Keep an accurate origin in the desktop address bar while
+                // excluding all callback paths and parameters from UI and storage.
+                #[cfg(not(target_os = "macos"))]
+                if let Some(origin) = live["url"]
+                    .as_str()
+                    .and_then(|s| url::Url::parse(s).ok())
+                    .filter(|u| matches!(u.scheme(), "https" | "http") && u.has_host())
+                {
+                    live["origin"] = json!(origin.origin().ascii_serialization());
+                }
                 live["url"] = Value::Null;
                 live["title"] = json!("Sign-in page");
                 live["sleep"] = json!(false);
@@ -430,6 +440,15 @@ mod tests {
             windows(),
             &[],
         );
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(desk.live[0]["origin"], "https://example.org");
+            assert!(
+                !serde_json::to_string(&desk.live)
+                    .unwrap()
+                    .contains("temporary")
+            );
+        }
         assert_eq!(desk.session.tab(desk.links[&101]).unwrap().url, start);
         assert!(!desk.links.contains_key(&102));
         assert!(

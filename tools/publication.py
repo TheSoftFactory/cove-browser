@@ -28,6 +28,11 @@ def check(raw, location):
         for length, hashes in FINGERPRINTS.items():
             for i in range(word.start(), word.end() - length + 1):
                 if hashlib.sha256(data[i:i + length]).hexdigest() in hashes:
+                    if location == "file" and os.getenv("COVE_BINARY_DIAGNOSTICS"):
+                        before, after = data[max(0, i - 48):i], data[i + length:i + length + 48]
+                        context = before + b" [...] " + after
+                        check(context, "binary context")
+                        print("Redacted binary context", repr(context))
                     raise SystemExit("Publication policy violation in " + location)
 
 

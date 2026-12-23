@@ -42,6 +42,7 @@ jobs:
           key: browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-
+            browser-v1-${{ runner.os }}-
       - name: Install Linux build and display libraries
         if: runner.os == 'Linux'
         run: |
@@ -57,6 +58,9 @@ jobs:
           key: browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-${{ github.sha }}
       - run: cargo test --release --locked
       - name: Inspect executable
+        id: inspect
+        env:
+          COVE_BINARY_DIAGNOSTICS: 1
         shell: bash
         run: |
           cp 'target/release/cove-lab${{ matrix.suffix }}' '${{ matrix.file }}'
@@ -69,8 +73,8 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Linux packaged window, navigation and reopen
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Linux' }}
         run: xvfb-run -a -s '-screen 0 1440x960x24 +extension X-Resource' sh -c 'openbox >/dev/null 2>&1 & python3 -B smoke.py ./Cove-Lab-Linux-x64'
       - name: Windows packaged window, navigation and reopen
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Windows' }}
         run: python -B smoke.py ./Cove-Lab-Windows-x64.exe

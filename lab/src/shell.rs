@@ -286,7 +286,15 @@ impl Ui<'_, '_> {
                 .text_color(rgb(MUTED))
                 .child(icon("plus", 17.))
                 .child(div().flex_1().child("New Tab"))
-                .child(div().text_size(px(11.)).child("⌘T"))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .child(if cfg!(target_os = "macos") {
+                            "⌘T"
+                        } else {
+                            "Ctrl T"
+                        }),
+                )
                 .into_any_element(),
         );
         for t in today {
@@ -490,7 +498,11 @@ impl Ui<'_, '_> {
                     .border_1()
                     .border_color(rgba(0x25244322))
                     .rounded(px(6.))
-                    .child("⌘T"),
+                    .child(if cfg!(target_os = "macos") {
+                        "⌘T"
+                    } else {
+                        "Ctrl T"
+                    }),
             );
         div()
             .relative()

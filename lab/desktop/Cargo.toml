@@ -42,6 +42,7 @@ semver = "1"
 raw-window-handle = "0.6"
 ureq = {version="3", default-features=false, features=["rustls"]}
 interprocess = "2"
+jiff = "0.2"
 
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11"] }

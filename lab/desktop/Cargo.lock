@@ -1000,6 +1000,7 @@ dependencies = [
  "html-escape",
  "image",
  "interprocess",
+ "jiff",
  "lzma-rust2",
  "percent-encoding",
  "pulldown-cmark",

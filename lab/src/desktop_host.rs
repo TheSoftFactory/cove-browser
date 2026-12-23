@@ -265,19 +265,30 @@ impl Launch {
                     }
                 }
             });
-            let mut line = String::new();
-            BufReader::new(viewport.stdout.take().unwrap()).read_line(&mut line)?;
-            ensure!(
-                line.trim() == "ready",
-                "Could not embed the browser. {}",
-                line.trim()
-            );
+            let output = viewport.stdout.take().unwrap();
+            let (answer, response) = std::sync::mpsc::sync_channel(1);
+            thread::spawn(move || {
+                let mut line = String::new();
+                let _ = BufReader::new(output).read_line(&mut line);
+                let _ = answer.send(line);
+            });
+            let line = response
+                .recv_timeout(Duration::from_secs(25))
+                .unwrap_or_else(|_| "The native window did not respond.".into());
+            if line.trim() != "ready" {
+                let _ = viewport.kill();
+                let _ = viewport.wait();
+                anyhow::bail!("Could not embed the browser. {}", line.trim());
+            }
             let _ = events.send_blocking(Event::Attached);
             ensure!(viewport.wait()?.success(), "Lost the Chromium viewport");
             Ok(())
         })();
         if result.is_err() {
             let _ = chrome.kill();
+        }
+        if result.is_ok() {
+            let _ = events.try_send(Event::Closed);
         }
         let _ = chrome.wait();
         result
@@ -290,7 +301,8 @@ fn handle(w: &gpui::Window) -> Result<u64> {
     {
         RawWindowHandle::Win32(v) => Ok(v.hwnd.get() as u64),
         RawWindowHandle::Xcb(v) => Ok(v.window.get() as u64),
-        RawWindowHandle::Xlib(v) => Ok(v.window as u64),
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Xlib(v) => Ok(v.window),
         _ => anyhow::bail!("An X11 or XWayland session is required"),
     }
 }
