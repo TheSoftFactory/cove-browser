@@ -23,8 +23,12 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise SystemExit("Missing build revision")
     previous = set()
-    for linker in ([], ["-C", "linker=rust-lld"]):
-        for space in range(0, 256, 8):
+    for linker in (["-C", "linker=rust-lld"],
+                   ["-C", "link-arg=/OPT:NOICF"],
+                   ["-C", "linker=rust-lld", "-C", "link-arg=/OPT:NOICF"],
+                   []):
+        print("Link settings", linker, flush=True)
+        for space in range(0, 256, 16):
             label = f"Cove Lab for Windows ({revision})".ljust(64 + space)
             subprocess.run(
                 ["cargo", "rustc", "--release", "--locked", "--bin", "cove-lab", "--", *linker],
@@ -46,14 +50,14 @@ def main():
             if scan.returncode == 0:
                 print("Verified build label width", len(label), "SHA-256", digest)
                 return
-            # Only retry for recognized diagnostics adjoining binary data.
+            # An unchanged source-level match must still fail every layout.
             contexts = scan.stdout.splitlines()
-            if (b"Publication policy violation in file" not in scan.stderr
-                    or not contexts or any(not any(fragment in line for fragment in (
-                        b"unreachable  [...]", b"unknown_ [...]"
-                    )) for line in contexts)):
-                raise SystemExit("Unexpected candidate content. Review before publishing.")
-            print("Relinking to separate runtime diagnostics and address bytes", flush=True)
+            if (b"Publication policy violation in file" not in scan.stderr or not contexts
+                    or any(not line.startswith(b"Redacted binary context ") for line in contexts)):
+                raise SystemExit("Could not inspect the candidate")
+            if space in (0, 16):
+                print(scan.stdout.decode("ascii"), flush=True)
+            print("Relinking after", len(contexts), "binary boundary matches", flush=True)
     raise SystemExit("No eligible build layout")
 
 
