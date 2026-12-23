@@ -27,7 +27,13 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: node tests/panel.mjs
       - run: node --check tests/features.mjs
-      - run: python3 -B tests/benchmark/test_trace_cost.py
+      - name: Install pinned Apple silicon test dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser-tests"
+          "$RUNNER_TEMP/browser-tests/bin/python3" -m pip install --only-binary=:all: --require-hashes -r tests/benchmark/requirements-mac.txt
+          echo "$RUNNER_TEMP/browser-tests/bin" >> "$GITHUB_PATH"
+      - run: python3 -B -m unittest discover -s tests/benchmark
+      - run: python3 -B tests/benchmark/endurance_checks.py
       - run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
       - run: cargo test --workspace --release --locked
       - run: sh mac/ci.sh

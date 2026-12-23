@@ -1,8 +1,24 @@
-# Cove Lab · Chromium and GPUI
+# Cove · Chromium and GPUI
 
-This experimental branch contains a [Chromium and GPUI experiment for Apple silicon](lab/README.md) and [the 0.3.7 browser, streaming and graphics benchmark](lab/BENCHMARK-0.3.7.md). The instructions below describe the original 0.4.2 WebKit preview.
+Cove is an open-source desktop browser inspired by Arc. It runs locally, with no Cove account or analytics service. Rust and GPUI draw the sidebar, address bar and extension controls in a native Mac window. The browser runs a pinned build of ungoogled Chromium.
 
-# Cove 0.4.2
+**[Download Cove Lab 0.3.9 for Apple silicon](https://github.com/TheSoftFactory/cove-browser/releases/download/lab-v0.3.9/Cove-Lab-Mac-arm64.zip)** · [Release notes, signed manifest and checksums](https://github.com/TheSoftFactory/cove-browser/releases/tag/lab-v0.3.9)
+
+This is the default development build on `main`. It is a preview for testing on macOS 14 or newer. The app has a local signature and a separately signed update manifest. It lacks Apple Developer ID and notarization. macOS may block opening it. See [Apple’s guidance](https://support.apple.com/en-us/102445). Use disposable data and keep an established browser for sensitive work.
+
+Quit previous Lab builds, extract **Cove Lab.app** into a writable applications folder and keep its name. This first install is manual. Lab checks its own GitHub preview channel for signed updates. The WebKit 0.4.2 app, user data and update channel stay separate. [Copy a workspace explicitly](lab/MIGRATION.md) only if you want to try your links in Lab.
+
+- [Using and building Cove Lab](lab/README.md) · [Extension and browser checks](lab/FEATURES.md)
+- [Readiness and open issues](lab/READINESS.md) · [Window tests](lab/VERIFICATION.md) · [Media and memory](lab/ENDURANCE.md)
+- [Update verification and recovery](lab/UPDATES.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+Start in [lab/](lab/) for Chromium and GPUI. From the repository root on an Apple silicon Mac, run `make` to build the Rust workspace or `make test-chromium` for the local checks after [installing test dependencies](CONTRIBUTING.md). [Packaging](lab/README.md#build) needs the verified engine. Windows and Linux still use the original native hosts.
+
+---
+
+# Cove 0.4.2 · WebKit and WebView2
+
+The rest of this guide applies to the original browser. Its root Cargo project and release tags remain available for maintenance.
 
 **[Download Cove for Mac](https://github.com/TheSoftFactory/cove-browser/releases/download/v0.4.2/Cove-Mac-arm64.zip)** · [Release notes and checksum](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.4.2)
 

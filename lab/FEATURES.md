@@ -12,7 +12,7 @@ The fixture copies the sidebar into the temporary directory. It adds the managem
 
 ## What a passing run establishes
 
-Two consecutive runs against the 0.3.7 bundle each passed all 17 checks. The final fixture requests a clean browser shutdown before reopening the profile. An earlier version that terminated the browser directly timed out once during the restart test.
+The 0.3.7 bundle passed the original 17 checks. The 0.3.9 fixture passed all 19 checks in two consecutive runs on the extracted package, including registration and use of two temporary credentials on localhost. It waits for a rendered control before dispatching input and checks the consent choice before navigating and again after navigation. The final fixture requests a clean browser shutdown before reopening the profile. An earlier version that terminated the browser directly timed out once during the restart test.
 
 | Area | Observable result |
 |---|---|
@@ -20,6 +20,7 @@ Two consecutive runs against the 0.3.7 bundle each passed all 17 checks. The fin
 | Tracking | The local third-party script reaches the server and runs once under an exception. It stays blocked before the exception and after removal. The rest of the web checks run with blocking enabled. |
 | Consent | Both accept and decline persist across navigations in local storage. |
 | Sign-in | A redirect crosses origins and returns. A separate popup checks the opener, responds on cancellation or completion and closes. Only completion changes the local sign-in count. |
+| WebAuthn | Chromium’s [virtual authenticators](https://developer.chrome.com/docs/devtools/webauthn) exercise a discoverable platform passkey with user verification and a cross-platform USB key with an explicit credential ID. The fixture checks the returned ID, type, origin, presence of a signature and the passkey user handle. No physical key, password manager, system prompt or provider is involved. |
 | Checkout | A local test merchant accepts a simulated order after sign-in. Cancellation leaves the count at zero, completion records one order and the originating page remains open. No payment provider, account, card or transaction is involved. |
 | Permissions | The browser reports prompt, denied, granted and reset for notifications. The other origin stays at prompt. The test sets these states through the browser protocol. |
 | Files | A file input receives a cancellation, then reads a temporary file through an intercepted chooser. A PDF is rendered in memory and a download saves the expected text to temporary storage. |

@@ -1,5 +1,11 @@
 # Working on Cove
 
+New browser development starts in [lab/](lab/README.md). Use a disposable profile. Run `make test-chromium` on Apple silicon with stable Rust, Node, Python 3 with psutil and the macOS developer tools. Install the pinned Python dependency in a virtual environment with `python3 -m pip install --only-binary=:all: --require-hashes -r lab/tests/benchmark/requirements-mac.txt`. For changes to the engine, controls or permission boundaries, run the applicable [packaged browser checks](lab/FEATURES.md) and [window fixtures](lab/VERIFICATION.md). Describe the test environment and any remaining gaps. Keep publishing keys and all real profile data outside the checkout.
+
+The [release checklist](lab/READINESS.md) separates the automated preview checks from device and service testing. A change to the Chromium integration must preserve the existing WebKit channel and profile.
+
+## Maintaining WebKit and WebView2
+
 The folder containing Cargo.toml is the project root. Use stable Rust, the native dependencies listed in README.md, and a disposable profile. Node is optional for checking the source of the bundled controls. Shipping builds use no JavaScript build step.
 
 ```sh
@@ -34,7 +40,7 @@ GitHub Actions repeats the history and metadata checks on pushes and pull reques
 
 With a built Mac bundle, run `python3 tools/auth_smoke.py target/Cove.app/Contents/MacOS/cove` for the loopback sign-in suite or `python3 tools/benchmark.py target/Cove.app/Contents/MacOS/cove` for the performance scenarios. Each opens temporary browser windows. Keep other WebKit clients idle during the benchmark.
 
-## Release checklist
+## WebKit release checklist
 
 Review [update signing and release procedures](UPDATES.md).
 

@@ -1,4 +1,6 @@
-# Preview updates
+# WebKit preview updates
+
+For the default Chromium and GPUI preview, see [Cove Lab updates](lab/UPDATES.md). These two channels have separate release tags, verification keys and installation paths.
 
 ## Using the Apple silicon build
 

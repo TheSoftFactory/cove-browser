@@ -106,7 +106,10 @@ static void checkGestures(void){
 static void proof(void){
     if(getenv("COVE_TEST_GESTURES")){checkGestures();return;}
     for(int delay=1;delay<=32;delay++){
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        // Give each macOS Space transition time to finish before dispatching
+        // input. An event during the animation can go to the former window.
+        const int seconds=delay+2*(delay>=18)+2*(delay>=23)+2*(delay>=27)+2*(delay>=29)+(delay>=30);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             for(CoveSurface *s in surfaces.objectEnumerator){
                 if(!s.browser.visible || !s.panel)continue;
                 if(s.token==1){

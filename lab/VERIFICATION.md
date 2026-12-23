@@ -1,4 +1,4 @@
-# Cove Lab 0.3.7 checks
+# Cove Lab 0.3.9 checks
 
 Apple silicon Mac, macOS 27.3, pinned Chromium 159.0.8154.112. Local checks used disposable profiles, a loopback HTTP server, a sample extension and test-only links. The WebKit 0.4.2 profile and updater are separate.
 
@@ -9,6 +9,7 @@ The host measures the document and clips the browser surface to its visible boun
 | Window tested | Visible sidebar | Page viewport, points | Pointer check from page origin |
 |---|---:|---:|---|
 | Regular, 1100 × 750 | 250 | 843 × 663 | (140, 130) and (140, 655) |
+| Narrow, after full screen | 0 | 573 × 453 | (140, 130) |
 | Private, full screen | 250 | 1663 × 1028 | (150, 1005) |
 | Regular, full screen | 0 | 1913 × 1028 | (150, 1005) |
 
@@ -38,7 +39,7 @@ Chromium’s request matcher ran against a disposable copy of the packaged exten
 
 The test checked a stale site command, the active site and a nested frame, isolation from another site, profile-wide disable and re-enable, persistence across a restart and removal of the last exception. The instrumented window also opened GPUI Preferences, clicked Allow for the loopback host, confirmed and clicked Remove exception. After both actions the extension checked the resulting Chromium dynamic rules and reported success to the local server. A Rust test rejects changes for an unexpected action, host, tab or window. Node tests exercise the worker. No incognito or additional persistent host access was granted to the packaged extension.
 
-## Performance regression checks
+## Performance regression checks from 0.3.7
 
 - The control launch switches match the 0.3.6 source at commit `6845705`. We checked the 0.3.5, 0.3.4, 0.3.3 and 0.3.2 controls too. All 11 switches appeared in the packaged launcher and the sidebar matched the source. The launcher contained no mock Keychain flag. A Rust test checks the tiering and allocation settings and guards against relaxing page isolation or bypassing GPU checks.
 - The ten-site benchmark collects CPU seconds from the first request. Two trace tests check nested timing, renderer and thread boundaries, missing thread durations and exclusion of event payloads. Three counter tests cover launch and dispatch boundaries, processes exiting, repeated snapshots, pre-existing CPU time and a race where a process exits between listing it and reading its CPU. See the [full report](BENCHMARK-0.3.7.md) for trial results, including earlier-style sparse estimates.
@@ -49,9 +50,17 @@ The test checked a stale site command, the active site and a nested frame, isola
 - A Rust test covers two windows, repeated renders, closure and returning to the Start Page. The gesture run logged decoding the landscape, releasing it after leaving the Start Page and decoding it again when opening a new tab. A capture confirmed the image was visible again. Only test builds emit these markers.
 - The regular GPU run checked the address editor after a toolbar click, the pinned extension button, tab selection in private full screen, hiding the sidebar, pointer placement and drag-and-drop. The gesture run also checked the new-tab page, typing, a synthetic composition, Peek, Split and web-link handling.
 
+## Signed candidate and profiles
+
+A local rehearsal exposed a packaging regression. Chromium created a generated rule index inside the signed extension directory. The unpublished 0.3.8 package was retired. Version 0.3.9 uses a per-profile working copy from embedded resources. Strict signature verification passed on a new extraction before and after running the packaged browser. The [host comparison](mac/verify_host.py) checked the engine copy against the original signed framework, allowing the storage service substitution and signing fields only.
+
+The [update rehearsal](UPDATES.md) installed the signed ZIP over separate temporary copies of 0.3.7 and 0.3.8, verified the backups, rejected a second install of the same version and restored each previous app. These are installer checks. Earlier Lab builds need a manual installation. The [migration fixture](MIGRATION.md) exercised the original WebKit app with disposable profiles. The [web fixture](FEATURES.md) passed 19 checks twice on the extracted package, including registration and use of both virtual authenticator types. The [endurance fixture](ENDURANCE.md) ran separately.
+
+The native window fixture initially missed clicks during transitions between macOS Spaces. Increasing the delay after each transition retained all coordinate and focus assertions. Both the normal GPU and software capture runs passed after the change.
+
 ## Other checks
 
-- The Rust workspace passed 53 tests. Formatting, Clippy with warnings denied, the Node adapter tests and Python lint checks passed. The adapter checks include preview promotion, private-tab filtering and window targeting.
+- The Rust workspace passed 58 tests. Two additional release tests require a previous app or a live release and run separately. Formatting, Clippy with warnings denied, the Node adapter tests and Python lint checks passed. The adapter checks include preview promotion, private-tab filtering and window targeting.
 - The packaged browser ran an unpacked extension fixture and uBlock Origin Lite. The local test covered a worker, action metadata, tabs, content scripts, scripting, storage and dynamic request rules. It did not test automatic installation from the store.
 - A synthetic cookie was visible on reopening the original test profile and absent from a separate Work profile. The fixture uses temporary storage. This was not a real Keychain permission test.
 - The app passed strict signature validation before and after a ZIP round trip using the signing services on the build Mac.
@@ -60,4 +69,4 @@ The test checked a stale site command, the active site and a nested frame, isola
 
 The window integration depends on the pinned engine and macOS view hierarchy. These checks cover the configurations above. They do not establish behavior for every display, language, extension, login flow, media full-screen mode or engine upgrade. Work profiles still open separately. Peek is a temporary split. The experiment still differs from 0.4.2 in preview presentation, direct launcher routing, site-specific link handling and updates. Extension popups and changing icon badges remain engine-specific. See the [benchmark notes](BENCHMARK-0.3.7.md).
 
-This build has a local signature. It has no Apple Developer ID, notarization or automatic security updates. Avoid sensitive accounts. No real passwords, passkeys or hardware keys were tested in this run. The prior WebKit sign-in results and earlier 0.2.0 performance measurements do not apply to this package.
+The preview has a local signature and a [separately signed update channel](UPDATES.md). It has no Apple Developer ID or notarization. Avoid sensitive accounts. No real passwords, passkeys or hardware keys were tested in this run. The prior WebKit sign-in results and earlier 0.2.0 performance measurements do not apply to this package.

@@ -1,14 +1,14 @@
-# Cove Lab 0.3.7 for Apple silicon
+# Cove Lab 0.3.9 for Apple silicon
 
-Cove Lab is an experimental native browser built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
+Cove Lab is the native preview browser on `main` built with Rust, GPUI, AppKit and [ungoogled Chromium 159.0.8154.112](https://github.com/ungoogled-software/ungoogled-chromium-macos/releases/tag/159.0.8154.112-1.1). It uses the Cove 0.4.2 workspace model, colors, icons and Start Page artwork. No account is required.
 
-**Use disposable data.** The Mac experiment has no Apple notarization or automatic security updates. See the [ten-page comparison](BENCHMARK-0.3.7.md), [0.3.6 measurements](BENCHMARK-0.3.6.md), [0.3.5 measurements](BENCHMARK-0.3.5.md), [0.3.4 measurements](BENCHMARK-0.3.4.md), [0.3.3 measurements](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
+**Use disposable data.** This locally signed app has no Apple notarization. [Signed Lab updates](UPDATES.md) use a separate GitHub channel. See the [0.3.7 ten-page comparison](BENCHMARK-0.3.7.md), [0.3.6 measurements](BENCHMARK-0.3.6.md), [0.3.5 measurements](BENCHMARK-0.3.5.md), [0.3.4 measurements](BENCHMARK-0.3.4.md), [0.3.3 measurements](BENCHMARK-0.3.3.md), [0.3.2 measurements](BENCHMARK-0.3.2.md) and [older 0.2.0 results](RESULTS.md). The 0.4.2 WebKit preview has a different app ID, profile and update channel.
 
-Read the [0.3.7 verification notes](VERIFICATION.md) and the [release readiness checklist](READINESS.md) for coverage and limits.
+Read the [0.3.9 verification notes](VERIFICATION.md), [media and memory results](ENDURANCE.md) and [release readiness checklist](READINESS.md) for coverage and limits.
 
 ## Try it
 
-Quit earlier Cove Lab versions before opening 0.3.7. Versions 0.3.0 through 0.3.7 share a profile. The WebKit preview uses separate storage.
+Quit earlier Cove Lab versions before opening 0.3.9. Versions 0.3.0 through 0.3.9 share a profile. The WebKit preview uses separate storage. [Copy your links and Spaces](MIGRATION.md) only if you choose.
 
 - The sidebar belongs to each browser window. Press ⌘S to hide or restore it. Drag the divider to adjust its width. The clock uses local time. Change to a 24-hour clock in Preferences.
 - Press ⌘T to search, open a tab or run a command. Use the up and down arrows to choose an item, Return to activate and Escape to dismiss. Type `>` to filter commands. Click the GPUI address bar or use ⌘L to edit the current address. Shift+Return opens a regular link or search alongside the active page. Use the sliders beside the address to ask Chromium for site information when available. Search in the Cove bar uses the provider you choose in Preferences.
@@ -21,7 +21,7 @@ Quit earlier Cove Lab versions before opening 0.3.7. Versions 0.3.0 through 0.3.
 - Private windows have their own sidebar rows. ⌘T, ⌘L, selecting a row and closing the current tab work within that window. Private input and tab rows stay out of the workspace connection. The local editor uses the selected search provider. The workspace extension still has no incognito access.
 - In Easels, select a board or create one. Use **＋ Note** or **＋ Current tab**. Drag the Move handle to reposition a card, or use Color to cycle its background. Pick an ink color and draw on the canvas. Undo removes the latest stroke. Select Save Easel to persist the board before closing it.
 
-## Scope of this experiment
+## Scope of this preview
 
 | Area | Current behavior |
 |---|---|
@@ -78,7 +78,7 @@ Rust forbids handwritten unsafe code. The bridge crate permits the linker attrib
 
 The bundled Manifest V3 worker exchanges tab and window snapshots with one native messaging host. The local GPUI connection uses a Unix socket under an owner-only temporary directory. The worker has no workspace document, external message handler or remote debugging server. It skips private tabs. An isolated top-level script runs on eligible regular HTTP and HTTPS pages. It listens for trusted primary clicks on links, including Shift-click, Option-Shift-click and eligible links targeting a new tab. It sends the gesture and target URL to the worker. It has no keyboard listener or page message handler. The worker checks the sender, frame, URL, active tab and focused regular window. The native host receives only a fixed link request for ordinary new-tab routing. CSS Boosts require a separate per-host action and permission check. Only grant permission on sites you trust.
 
-Cove includes no analytics service. Launch settings request disabled background networking, sync and crash reporting. Sites, search providers and extensions can still generate traffic.
+Official Lab packages contact GitHub for updates. Cove includes no analytics service. Launch settings request disabled background networking, sync and crash reporting. Sites, search providers and extensions can still generate traffic.
 
 ## Build
 
@@ -95,7 +95,7 @@ python3 -B mac/local_sign.py --create
 COVE_LOCAL_SIGN=1 sh package.sh "/absolute/path/Chromium.app" "/absolute/path/output"
 ```
 
-The optional local identity lives under `~/Library/Application Support/CoveLabBuild`. Without `COVE_LOCAL_SIGN=1`, the build uses an ad hoc signature. The script checks the upstream application version, identifier, signing team and Mac trust assessment. Package version, engine digest, extension download version and notices need review together. Review upstream redistribution terms and licensing before sharing a binary.
+The optional local identity lives under `~/Library/Application Support/CoveLabBuild`. Without `COVE_LOCAL_SIGN=1`, the build uses an ad hoc signature. The script checks the upstream application version, identifier, signing team and Mac trust assessment. Package version, engine digest, extension download version and notices need review together. See [third-party notices](THIRD-PARTY.txt). Review upstream redistribution terms and licensing before sharing a binary.
 
 ## Reproduce on a test Mac
 

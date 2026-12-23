@@ -168,7 +168,7 @@ chrome.runtime.onInstalled.addListener(async()=>{
             stderr=out,
         )
         try:
-            for _ in range(445 if len(sys.argv) > 2 else 130):
+            for _ in range(535 if len(sys.argv) > 2 else 130):
                 if p.poll() is not None:
                     break
                 time.sleep(0.1)

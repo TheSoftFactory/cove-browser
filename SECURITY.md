@@ -2,7 +2,13 @@
 
 Cove is a browser preview. The browser has not had an independent security audit. Treat builds as development software and keep a current browser available for sensitive activity.
 
-## What changed in 0.4.1
+## Chromium and GPUI preview
+
+Lab uses a pinned third-party engine and a privileged workspace extension. Review [the browser permissions and Keychain model](lab/README.md#storage-and-local-signing), [the separate signed update channel](lab/UPDATES.md) and [open checks](lab/READINESS.md). Automatic checks contact GitHub. Lab has no Apple notarization. Treat extensions as software with access to the sites you permit. Use disposable profiles for tests. Avoid signing into sensitive services in this preview.
+
+The build pins the engine download, verifies the upstream application and keeps the original framework. The local host image changes one storage service label. The sidebar runs from a profile copy so Chromium can build its rules index without changing the signed app. A scheduled engine review checks for distributor changes and reports version differences with Chrome. It cannot guarantee timely delivery of every upstream security fix.
+
+## WebKit and WebView2 · changes in 0.4.1
 
 The [security review](SECURITY-REVIEW.md) covers the native host, local controls, web content, routing, storage, imports, sync, add-ons, updates and build pipeline. Recognized sign-in callbacks stay in the current Space. Cove filters more nested sign-in links, hides recognized callback URLs in tooltips and blocks their one-click copying. The address editor still exposes the live URL. Filters cannot recognize every secret.
 

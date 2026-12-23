@@ -160,8 +160,13 @@ const server = createServer((req, res) => {
 });
 
 async function click(page, id) {
-    const point = await page.evaluate(`(()=>{
-        const r=document.querySelector('#${id}').getBoundingClientRect();
+    // Navigation can finish before the new document is ready for hit testing.
+    const point = await page.evaluate(`(async()=>{
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        const target=document.querySelector('#${id}');
+        const r=target.getBoundingClientRect();
+        if (document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)!==target)
+            throw Error('Test control is obscured');
         return {x:r.x+r.width/2,y:r.y+r.height/2};
     })()`);
     for (const type of ['mousePressed','mouseReleased'])
@@ -214,6 +219,7 @@ async function checks(browser,prior) {
     pass('third-party script blocked, allowed for site and blocked again');
     for (const [id,choice,url] of [['accept','yes','/next'],['decline','no','/']]) {
         await click(page,id);
+        await until('consent changed before navigation',async()=>await page.evaluate('localStorage.consent')===choice);
         await go(page,shop+url);
         assert.equal(await page.evaluate('localStorage.consent'),choice);
     }
@@ -245,8 +251,54 @@ async function checks(browser,prior) {
         }
     }
     assert.equal(requests,1);
+    await webauthn(page);
     await dialogs(browser,page);
     return extensions(browser,worker,page,tab);
+}
+
+// Exercise only synthetic credentials on our own loopback origin.
+async function webauthn(page) {
+    await go(page,provider+'/identity');
+    await page.send('WebAuthn.enable',{enableUI:false});
+    try {
+        for (const transport of ['internal','usb']) {
+            const platform = transport === 'internal';
+            const {authenticatorId} = await page.send('WebAuthn.addVirtualAuthenticator',{
+                options:{protocol:'ctap2',transport,hasResidentKey:platform,
+                    hasUserVerification:platform,isUserVerified:platform,automaticPresenceSimulation:true}
+            });
+            try {
+                const ok = await page.evaluate(`(async()=>{
+                    if (location.origin!==${JSON.stringify(provider)}) return false;
+                    const platform=${platform};
+                    const random=()=>crypto.getRandomValues(new Uint8Array(32));
+                    const userVerification=platform?'required':'discouraged';
+                    const user={id:random(),name:'local',displayName:'Local test'};
+                    const key=await navigator.credentials.create({publicKey:{
+                        challenge:random(),rp:{id:'localhost',name:'Local test'},user,
+                        pubKeyCredParams:[{type:'public-key',alg:-7}],timeout:6000,
+                        authenticatorSelection:{authenticatorAttachment:platform?'platform':'cross-platform',
+                            residentKey:platform?'required':'discouraged',userVerification}
+                    }});
+                    const reply=await navigator.credentials.get({publicKey:{
+                        rpId:'localhost',challenge:random(),timeout:6000,userVerification,
+                        allowCredentials:platform?[]:[{type:'public-key',id:key.rawId,transports:['usb']}]
+                    }});
+                    const data=JSON.parse(new TextDecoder().decode(reply.response.clientDataJSON));
+                    return key.id===reply.id && data.type==='webauthn.get' && data.origin===location.origin &&
+                        reply.response.signature.byteLength>0 && (!platform ||
+                            user.id.every((b,i)=>b===new Uint8Array(reply.response.userHandle)[i]));
+                })()`);
+                assert.equal(ok,true);
+                pass(platform?'virtual platform passkey registration and use':'virtual USB security key registration and use');
+            } finally {
+                await page.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});
+            }
+        }
+    } finally {
+        await page.send('WebAuthn.disable');
+    }
+    await go(page,shop+'/');
 }
 
 async function dialogs({call,listeners},page) {
