@@ -252,10 +252,35 @@ pub fn serve(root: std::path::PathBuf, mut panel: UnixStream) -> Result<(), Box<
         let _ = tx.send(None);
     });
     let mut batch = Vec::new();
+    if let Some(u) = desk.updater.as_mut() {
+        u.poll(false);
+    }
     desk.command(json!({"op":"ready"}))?;
     desk.deliver(&mut panel, &mut out)?;
-    while let Ok(Some((native, mut m))) = rx.recv() {
+    let mut next = Instant::now();
+    loop {
+        let item = if let Some(u) = desk.updater.as_mut() {
+            if Instant::now() >= next {
+                let changed = u.poll(false);
+                next = Instant::now() + u.delay();
+                if changed {
+                    desk.render();
+                    desk.deliver(&mut panel, &mut out)?;
+                }
+            }
+            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(m) => m,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            }
+        } else {
+            rx.recv().ok().flatten()
+        };
+        let Some((native, mut m)) = item else { break };
         let op = m["op"].as_str().unwrap_or_default().to_owned();
+        if native && matches!(op.as_str(), "updatesToggle" | "checkUpdate") {
+            next = Instant::now();
+        }
         desk.selected_window = number(&m["win"]);
         if !native {
             match op.as_str() {

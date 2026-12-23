@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cove · Test tab</title>
+<style nonce="BENCH_NONCE">
+:root{color-scheme:dark;background:#0b1020;color:#e8f0ff;font:16px system-ui}
+body{margin:3rem auto;width:min(56rem,90vw)}
+h1{color:#95c9ea;font-size:2rem}
+main{line-height:2;font-variant-numeric:tabular-nums;columns:3}
+</style>
+<h1></h1><main></main>
+<script nonce="BENCH_NONCE">
+'use strict';
+const number = Number(location.pathname.slice(-1)) + 1;
+document.title = 'Cove · Test tab ' + number;
+document.querySelector('h1').textContent = 'Tab ' + number + ' of 10';
+const main = document.querySelector('main');
+for (let i = 0; i < 1200; ++i) {
+    const row = document.createElement('div');
+    row.textContent = 'Reading ' + (i + 1) + '   ·   ' + (Math.sin(i + number) * 100).toFixed(3);
+    main.append(row);
+}
+const stamp = () => performance.timeOrigin + performance.now();
+let turns = 0, resolve;
+function nextTransition() {
+    return new Promise(done => {resolve = done});
+}
+let current = nextTransition();
+window.visibleFrames = () => current;
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        current = nextTransition();
+        return;
+    }
+    ++turns;
+    const shown = stamp();
+    const done = resolve;
+    requestAnimationFrame(() => requestAnimationFrame(() => done({shown, second: stamp(), turns})));
+});
+</script>

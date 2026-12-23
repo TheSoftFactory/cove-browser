@@ -1,4 +1,5 @@
 //! Launch an isolated full browser. Chromium and GPUI share the AppKit event loop.
+mod migration;
 
 #[cfg(test)]
 use cove_lab::workspace;
@@ -102,8 +103,37 @@ fn install_host(data: &Path, exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Chromium writes indexed network rules inside unpacked extensions. Keep
+// that cache out of the signed application. Restore executable content
+// from the launcher on every start, independent of the browser profile.
+fn workspace_extension(data: &Path) -> io::Result<PathBuf> {
+    if data.as_os_str().as_encoded_bytes().contains(&b',') {
+        return Err(io::Error::other("Use a data directory without commas"));
+    }
+    let dir = profile::engine_dir(data, "CoveWorkspace")?;
+    profile::private_dir(&dir)?;
+    let sources: [(&str, &[u8]); 4] = [
+        ("gestures.js", include_bytes!("../sidebar/gestures.js")),
+        ("worker.js", include_bytes!("../sidebar/worker.js")),
+        ("tracking.json", include_bytes!("../sidebar/tracking.json")),
+        ("manifest.json", include_bytes!("../sidebar/manifest.json")),
+    ];
+    for (name, bytes) in sources {
+        let path = dir.join(name);
+        if profile::read_limited(&path, bytes.len()).as_deref().ok() != Some(bytes) {
+            profile::atomic(&path, bytes)?;
+        }
+    }
+    let metadata = profile::engine_dir(&dir, "_metadata")?;
+    profile::engine_dir(&metadata, "generated_indexed_rulesets")?;
+    Ok(dir)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--migrate-webkit") {
+        return migration::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == ORIGIN) {
         let root = env::var_os("COVE_WORKSPACE")
             .ok_or_else(|| io::Error::other("Missing lab directory"))?;
@@ -130,14 +160,8 @@ fn main() -> io::Result<()> {
         .and_then(Path::parent)
         .ok_or_else(|| io::Error::other("App bundle unavailable"))?;
     let browser = contents.join("Helpers/Chromium.app/Contents/MacOS/Chromium");
-    let bridge = contents.join("Resources/sidebar");
-    if !browser.is_file()
-        || !bridge.join("manifest.json").is_file()
-        || bridge.as_os_str().as_encoded_bytes().contains(&b',')
-    {
-        return Err(io::Error::other(
-            "Use the packaged app at a path without commas",
-        ));
+    if !browser.is_file() {
+        return Err(io::Error::other("Use the packaged app"));
     }
     let base = if let Some(path) = env::var_os("COVE_LAB_ROOT") {
         PathBuf::from(path)
@@ -162,6 +186,15 @@ fn main() -> io::Result<()> {
     }
     install_host(&data, &exe)?;
     let mut launch = Command::new(browser);
+    if identity == 0
+        && let Err(e) = cove_lab::updates::startup(&data, &args)
+    {
+        eprintln!("Could not install Cove Lab update: {e}");
+        launch.env("COVE_UPDATE_FAILED", "1");
+    } else {
+        launch.env_remove("COVE_UPDATE_FAILED");
+    }
+    let bridge = workspace_extension(&data)?;
     launch
         .env_remove("COVE_LAB_IDENTITY")
         .env("COVE_WORKSPACE", data.join("CoveDesk"))
@@ -177,6 +210,22 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chromium_indexes_only_a_private_copy_of_the_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let path = workspace_extension(root.path()).unwrap();
+        assert!(path.starts_with(root.path()));
+        let script = path.join("worker.js");
+        fs::write(&script, "changed").unwrap();
+        workspace_extension(root.path()).unwrap();
+        assert_eq!(
+            fs::read(script).unwrap(),
+            include_bytes!("../sidebar/worker.js")
+        );
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(root.path(), other.path().join("CoveWorkspace")).unwrap();
+        assert!(workspace_extension(other.path()).is_err());
+    }
     #[test]
     fn web_links_only() {
         for bad in [

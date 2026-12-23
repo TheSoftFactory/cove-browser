@@ -4,13 +4,22 @@ import Foundation
 import Security
 
 let arguments = CommandLine.arguments
+#if CHROMIUM_CHANNEL
+let service = "org.covebrowser.chromiumlab3.release-v1"
+let keyLabel = "Cove Lab update signing key"
+let limit = 512 * 1024 * 1024
+#else
+let service = "org.covebrowser.desktop.release-v1"
+let keyLabel = "Cove update signing key"
+let limit = 64 * 1024 * 1024
+#endif
 func fail(_ text: String) -> Never {
     FileHandle.standardError.write(Data((text + "\n").utf8))
     exit(1)
 }
 let item: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: "org.covebrowser.desktop.release-v1",
+    kSecAttrService as String: service,
     kSecAttrAccount as String: "TheSoftFactory/cove-browser",
     kSecAttrSynchronizable as String: false
 ]
@@ -23,7 +32,7 @@ func readKey(create: Bool) throws -> Curve25519.Signing.PrivateKey {
         let key = Curve25519.Signing.PrivateKey()
         var record = item
         record[kSecValueData as String] = key.rawRepresentation
-        record[kSecAttrLabel as String] = "Cove update signing key"
+        record[kSecAttrLabel as String] = keyLabel
         let status = SecItemAdd(record as CFDictionary, nil)
         guard status == errSecSuccess else { fail("Keychain save failed (\(status))") }
         return key
@@ -51,7 +60,13 @@ do {
     guard pinned == key.publicKey.rawRepresentation.hex else { fail("Wrong signing identity") }
     let artifact = URL(fileURLWithPath: arguments[5])
     let bytes = try Data(contentsOf: artifact, options: .mappedIfSafe)
-    guard !bytes.isEmpty && bytes.count <= 64 * 1024 * 1024 else { fail("Invalid artifact size") }
+    guard !bytes.isEmpty && bytes.count <= limit else { fail("Invalid artifact size") }
+#if CHROMIUM_CHANNEL
+    guard arguments[4] == "chromium-mac-arm64", artifact.lastPathComponent == "Cove-Lab-Mac-arm64.zip"
+        else { fail("Expected an Apple silicon Chromium preview") }
+#else
+    guard !arguments[4].hasPrefix("chromium-") else { fail("Wrong channel") }
+#endif
     let manifest: [String: Any] = [
         "project": "TheSoftFactory/cove-browser",
         "format": 1,

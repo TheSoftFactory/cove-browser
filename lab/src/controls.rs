@@ -904,11 +904,30 @@ impl Ui<'_, '_> {
                         pref(&s["engine"], &json!(hours)),
                     ));
                 }
-                v.push(self.note(concat!(
-                    "Cove Lab ",
+                v.push(self.title(concat!(
+                    "COVE LAB ",
                     env!("CARGO_PKG_VERSION"),
-                    " · Manual updates only"
+                    " · UPDATES"
                 )));
+                let update = &p.data["updates"];
+                if let Some(enabled) = update["enabled"].as_bool() {
+                    v.push(self.note(name(&update["status"]).to_owned()));
+                    v.push(self.item(
+                        if enabled {
+                            "Turn off automatic updates"
+                        } else {
+                            "Enable automatic updates"
+                        },
+                        json!({"op":"updatesToggle","value":!enabled}),
+                    ));
+                    if enabled && update["busy"] == false {
+                        v.push(self.item("Check for updates", command("checkUpdate")));
+                    }
+                } else {
+                    v.push(
+                        self.note("Managed in the main profile of a packaged Chromium preview."),
+                    );
+                }
             }
             "extensions" => {
                 if !list(&p.browser["actions"]).is_empty() {

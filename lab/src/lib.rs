@@ -4,6 +4,7 @@ pub mod desk;
 mod extensions;
 mod host;
 mod panel;
+pub mod updates;
 #[rustfmt::skip]
 #[allow(clippy::collapsible_if, reason = "Shared modules must compile with the preview’s 2021 edition")]
 #[path = "../../src/import.rs"]

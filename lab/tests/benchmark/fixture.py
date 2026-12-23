@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 # Count calls in a disposable copy of the workspace worker. The production
@@ -99,10 +100,13 @@ def fixture(
             "allowed_origins": ["chrome-extension://opjciplnnhjcihlmfbhacgfiaelhilck/"],
         }
         (hosts / (name + ".json")).write_text(json.dumps(host))
+    if sidebar is None:
+        sidebar = home / "CoveWorkspace"
+        shutil.copytree(contents / "Resources/sidebar", sidebar)
     return [
         str(contents / "Helpers/Chromium.app/Contents/MacOS/Chromium"),
         "--user-data-dir=" + str(home),
-        "--load-extension=" + str(sidebar or contents / "Resources/sidebar"),
+        "--load-extension=" + str(sidebar),
         "--use-mock-keychain",
         *flags,
     ]

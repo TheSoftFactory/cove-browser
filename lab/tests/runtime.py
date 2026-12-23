@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -179,7 +180,7 @@ with (
     root = f"http://127.0.0.1:{server.server_port}/"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    load = [bridge]
+    load = [shutil.copytree(bridge, profile / "CoveWorkspace")]
     opts = []
     if args.idle:
         opts += ["--log-net-log=" + str(tmp / "net.json")]

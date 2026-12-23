@@ -137,8 +137,20 @@ static void proof(void){
                         checkFullScreen(s);
                         break;
                     case 28:[s.browser toggleFullScreen:nil];break;
+                    case 29:
+                        [s.browser setContentSize:NSMakeSize(580,540)];
+                        layout(s);
+                        break;
+                    case 30: {
+                        NSSize size=s.viewport.frame.size;
+                        fprintf(stderr,"COVE narrow key=%d width=%.0f height=%.0f scale=%.1f screens=%lu\n",
+                            s.browser.keyWindow,size.width,size.height,s.browser.backingScaleFactor,
+                            (unsigned long)NSScreen.screens.count);
+                        clickTest(s,140,175);
+                        break;
+                    }
                     case 31:
-                        clickTest(s,390,22);
+                        clickTest(s,295,22);
                         break;
                     case 32:
                         fprintf(stderr,"COVE toolbar editor=%d\n",panel_key(s.token,"",16));

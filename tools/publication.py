@@ -97,6 +97,21 @@ def install():
     print("Installed local Git checks.")
 
 
+# Release bundles alone include a vendor domain table and Unicode data.
+# Pin the exact shipped engine bytes, including the separately signed host
+# copy made by lab/mac/storage.py. Never exempt a filename or directory alone.
+ENGINE = "Cove Lab.app/Contents/Helpers/Chromium.app/Contents/Frameworks/"
+FRAMEWORK = ENGINE + "Chromium Framework.framework/Versions/159.0.8154.112/"
+ENGINE_BYTES = {
+    FRAMEWORK + "Chromium Framework":
+        "f5b91a5f916b10ac2cb336f53794a776e684519480808d549416712bb5198df9",
+    FRAMEWORK + "Resources/icudtl.dat":
+        "eccdb4c815b98d90dba72c85f156ca3ced5a2625923655f50d8702217951d15c",
+    ENGINE + "CoveEngine.dylib":
+        "52f2d3d8be53d59c2f9590d71a168a115072d78516251787ebe54b834f59261c",
+}
+
+
 def files(path):
     check(os.fsencode(path.name), "filename")
     if path.is_symlink():
@@ -108,9 +123,20 @@ def files(path):
     check(path.read_bytes(), "file")
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
+            chromium = path.name == "Cove-Lab-Mac-arm64.zip"
+            verified = set()
             for item in archive.infolist():
                 check(item.filename.encode(), "ZIP member name")
-                check(archive.read(item), "ZIP member")
+                data = archive.read(item)
+                if chromium and item.filename in ENGINE_BYTES:
+                    if (item.filename in verified or
+                            hashlib.sha256(data).hexdigest() != ENGINE_BYTES[item.filename]):
+                        raise SystemExit("Unreviewed Chromium payload")
+                    verified.add(item.filename)
+                else:
+                    check(data, "ZIP member")
+            if chromium and verified != ENGINE_BYTES.keys():
+                raise SystemExit("Incomplete Chromium bundle")
 
 
 def main():

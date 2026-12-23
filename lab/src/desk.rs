@@ -28,12 +28,14 @@ struct Desk {
     live: Vec<Value>,
     selected_window: Id,
     clock: bool,
+    updater: Option<crate::updates::Updater>,
 }
 
 impl Desk {
     fn open(root: std::path::PathBuf) -> Result<Self, Box<dyn Error>> {
         let (profile, session) = profile::Profile::open(root)?;
         Ok(Self {
+            updater: crate::updates::Updater::open(&profile.dir),
             profile,
             session,
             pending: None,
@@ -62,7 +64,7 @@ impl Desk {
             self.js("clock", clock);
         }
         let value = json!({"s":self.session,"live":self.live,"windows":self.windows,
-           "id":self.active(),"paired":self.relay.is_some()});
+           "id":self.active(),"paired":self.relay.is_some(),"updates":self.updater.as_ref().map(|u|u.state())});
         self.js("update", value);
     }
     fn sync(&mut self) {
@@ -499,8 +501,21 @@ impl Desk {
         let profile = self.session.profile_for(cur);
         let mut refresh = "traffic";
         match op {
-            "updater" | "checkUpdate" | "updatesToggle" => {
-                self.js("updateStatus",json!({"version":"Lab","available":false,"enabled":false,"status":"Experimental build · manual updates only"}));
+            "checkUpdate" | "updatesToggle" => {
+                let updater = self
+                    .updater
+                    .as_mut()
+                    .ok_or("Unavailable for this installation")?;
+                if op == "updatesToggle" {
+                    updater.toggle(
+                        v["value"]
+                            .as_bool()
+                            .ok_or("Expected an update preference")?,
+                    )?;
+                } else {
+                    updater.poll(true);
+                }
+                self.render();
                 return Ok(());
             }
             "showHistory" | "clearHistory" | "toggleHistory" | "clearSiteData" => {

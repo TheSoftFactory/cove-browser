@@ -248,6 +248,12 @@ chrome.runtime.onInstalled.addListener(async()=>{
         assert "/clicked/140/655/843/663" in site.hits
         assert "COVE chrome 87 visible=1" in lines
         assert {"/typed-private", "/typed-private-tab", "/pinned-action"} <= site.hits
+        narrow = next(s for s in lines if s.startswith("COVE narrow "))
+        match = re.match(r"COVE narrow key=1 width=(\d+) height=(\d+)", narrow)
+        assert match, narrow
+        width, height = map(int, match.groups())
+        assert 280 <= width <= 710 and height > 260
+        assert f"/clicked/140/130/{width}/{height}" in site.hits
         assert "COVE toolbar editor=1" in lines
         assert "COVE privateRows=2 switched=1" in lines
         fullscreen = [
