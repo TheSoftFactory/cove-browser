@@ -30,7 +30,7 @@ Quit earlier Cove Lab versions before opening 0.3.9. Versions 0.3.0 through 0.3.
 | Routing | The outer app declares HTTP and HTTPS support. Incoming macOS web events use the first matching rule in a regular window, including Peek and Little Cove. Sender names are best effort. Cove never changes the default browser. Direct command-line launches with `--from=Mail` choose a profile, reject mixed profiles and open regular tabs. |
 | Editing | The command bar, forms and test-link fields share a GPUI editor. Click or drag, double-click a word, triple-click the field, extend with Shift, move or delete by word with Option, or use ⌘Z and ⇧⌘Z. A per-window AppKit input context supplies marked text and commits. Pairing fields have no clipboard export or undo history. Website editors stay with Chromium. |
 | Security | Chromium owns site information, permission prompts, authentication, extension popups, the pin menu, settings and downloads. GPUI displays the origin and an editable address. A displayed scheme alone does not establish a page’s trustworthiness. Check site information before sharing data. This build has no dedicated update feed. Clearing the workspace archive leaves browser data in place. New links are stored in plain text locally. Login callback filtering is best effort. |
-| Platforms | The Mac host requires Apple silicon. Windows and Linux still need native host integration. |
+| Platforms | The Mac host requires Apple silicon. [Windows and Linux previews](desktop/README.md) have their own requirements, limitations and update channel. |
 
 ## Third-party tracking scripts
 

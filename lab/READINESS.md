@@ -17,7 +17,7 @@ The release candidate ran on one M1 Mac with macOS 27.3. Checks use synthetic da
 | Extensions | Pinned GPUI action, active tab in popup across navigation and windows, native messaging, content scripts, worker, disable, update on restart, retained storage, removal and uBlock Origin Lite. | Check native popup placement in full screen, store updates, third-party native hosts and in-place reload. An earlier unpacked extension stayed disabled after a live reload. |
 | Tracking | A local third-party request is blocked, allowed for the site and blocked again. Exceptions persist across restarts. Tests cover stale commands, nested frames and isolation. | Repeat on actual providers, video sites and checkout services. Recheck failures with a site exception. |
 | Media and games | Generated adaptive stream, seeks, audio timing, Picture in Picture, pointer lock, 180 seconds of WebGPU, a minute of 4K60 and WebGPU together, and tab switching with footprint sampling. | DRM services, speakers and Bluetooth, physical controllers, real games, thermal throttling and all-day use. |
-| Platforms | Apple silicon development build. The original WebKit and WebView2 entry points remain available. | Chromium and GPUI still need native Windows and Linux hosts. |
+| Platforms | Apple silicon development build. The original WebKit and WebView2 entry points remain available. | See the separate [Windows and Linux preview](desktop/README.md) for desktop coverage and limitations. |
 
 ## Dependency review
 

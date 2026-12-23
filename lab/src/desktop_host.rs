@@ -41,7 +41,7 @@ pub(crate) struct View {
     pub attached: bool,
     pub status: Option<String>,
     pub failed: bool,
-    pub check: Option<PathBuf>,
+    pub check: Option<(PathBuf, Option<String>)>,
     pub step: u8,
 }
 fn random_id() -> Result<String> {
@@ -178,7 +178,6 @@ struct Launch {
     commands: Receiver<Value>,
     geometry: Receiver<[i32; 5]>,
     window: u64,
-    check: bool,
 }
 impl Launch {
     fn run(self) -> Result<()> {
@@ -233,9 +232,6 @@ impl Launch {
                 }
             }
         }
-        if self.check {
-            browser.args(["--disable-default-apps", "--disable-component-update"]);
-        }
         if self.links.is_empty() {
             browser.arg("chrome://newtab/");
         } else {
@@ -278,6 +274,12 @@ impl Launch {
             if line.trim() != "ready" {
                 let _ = viewport.kill();
                 let _ = viewport.wait();
+                #[cfg(target_os = "linux")]
+                if chrome.try_wait()?.is_some() {
+                    anyhow::bail!(
+                        "Chromium exited before opening its window. Check display libraries and sandbox support. See the Ubuntu setup in the desktop guide."
+                    );
+                }
                 anyhow::bail!("Could not embed the browser. {}", line.trim());
             }
             let _ = events.send_blocking(Event::Attached);
@@ -330,7 +332,7 @@ pub fn main() -> Result<()> {
     } else {
         profile::engine_dir(&base, &format!("Isolated-{identity}"))?
     };
-    let links = args
+    let mut links = args
         .iter()
         .map(|s| model::web(s).context("Expected an HTTP or HTTPS address"))
         .collect::<Result<Vec<_>>>()?;
@@ -338,7 +340,14 @@ pub fn main() -> Result<()> {
         && env::var_os("COVE_TEST_DESKTOP").is_some()
         && links.len() == 1
         && links[0].starts_with("http://127.0.0.1:");
-    let check = probe.then(|| base.join("result.txt"));
+    let check = probe.then(|| {
+        let from_home = if env::var_os("COVE_TEST_HOME").is_some() {
+            links.pop()
+        } else {
+            None
+        };
+        (base.join("result.txt"), from_home)
+    });
     #[cfg(target_os = "linux")]
     let app = gpui_platform::linux(gpui::WindowingModes::X11);
     #[cfg(windows)]
@@ -389,7 +398,6 @@ pub fn main() -> Result<()> {
                             commands,
                             geometry: positions,
                             window: id,
-                            check: probe,
                         };
                         let status = match launch.run() {
                             Ok(()) => Event::Closed,

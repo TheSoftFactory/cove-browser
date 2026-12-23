@@ -1,10 +1,14 @@
 # Cove · Chromium and GPUI
 
-Cove is an open-source desktop browser inspired by Arc. It runs locally, with no Cove account or analytics service. Rust and GPUI draw the sidebar, address bar and extension controls in a native Mac window. The browser runs a pinned build of ungoogled Chromium.
+Cove is an open-source desktop browser inspired by Arc. It runs locally, with no Cove account or analytics service. Rust and GPUI draw the sidebar and address bar in a native window. The browser runs a pinned build of ungoogled Chromium.
+
+**Cove Lab 0.4.0 for x64** · [Windows](https://github.com/TheSoftFactory/cove-browser/releases/download/desktop-v0.4.0/Cove-Lab-Windows-x64.exe) · [Linux](https://github.com/TheSoftFactory/cove-browser/releases/download/desktop-v0.4.0/Cove-Lab-Linux-x64) · [Signed manifests](https://github.com/TheSoftFactory/cove-browser/releases/tag/desktop-v0.4.0) · [Installation and limitations](lab/desktop/README.md)
+
+These first desktop previews download and verify Chromium separately. Windows uses a publisher-signed manifest without Authenticode. Linux requires X11 or XWayland and a working Chromium sandbox. Read the [Ubuntu setup](lab/desktop/README.md#ubuntu) before launching on a restricted system. Use disposable data while testing.
 
 **[Download Cove Lab 0.3.9 for Apple silicon](https://github.com/TheSoftFactory/cove-browser/releases/download/lab-v0.3.9/Cove-Lab-Mac-arm64.zip)** · [Release notes, signed manifest and checksums](https://github.com/TheSoftFactory/cove-browser/releases/tag/lab-v0.3.9)
 
-This is the default development build on `main`. It is a preview for testing on macOS 14 or newer. The app has a local signature and a separately signed update manifest. It lacks Apple Developer ID and notarization. macOS may block opening it. See [Apple’s guidance](https://support.apple.com/en-us/102445). Use disposable data and keep an established browser for sensitive work.
+Chromium and GPUI are the development default on `main`. The Mac preview requires macOS 14 or newer. The app has a local signature and a separately signed update manifest. It lacks Apple Developer ID and notarization. macOS may block opening it. See [Apple’s guidance](https://support.apple.com/en-us/102445). Use disposable data and keep an established browser for sensitive work.
 
 Quit previous Lab builds, extract **Cove Lab.app** into a writable applications folder and keep its name. This first install is manual. Lab checks its own GitHub preview channel for signed updates. The WebKit 0.4.2 app, user data and update channel stay separate. [Copy a workspace explicitly](lab/MIGRATION.md) only if you want to try your links in Lab.
 
@@ -12,7 +16,7 @@ Quit previous Lab builds, extract **Cove Lab.app** into a writable applications 
 - [Readiness and open issues](lab/READINESS.md) · [Window tests](lab/VERIFICATION.md) · [Media and memory](lab/ENDURANCE.md)
 - [Update verification and recovery](lab/UPDATES.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
-Start in [lab/](lab/) for Chromium and GPUI. From the repository root on an Apple silicon Mac, run `make` to build the Rust workspace or `make test-chromium` for the local checks after [installing test dependencies](CONTRIBUTING.md). [Packaging](lab/README.md#build) needs the verified engine. Windows and Linux still use the original native hosts.
+Start in [lab/](lab/) for Chromium and GPUI. From the repository root on an Apple silicon Mac, run `make` to build the Rust workspace or `make test-chromium` for the local checks after [installing test dependencies](CONTRIBUTING.md). [Packaging](lab/README.md#build) needs the verified engine. Use [the desktop crate](lab/desktop/README.md#build-and-test) to build the Chromium preview on Windows or Linux.
 
 ---
 

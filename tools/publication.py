@@ -24,6 +24,7 @@ FINGERPRINTS = {
 
 def check(raw, location):
     data = raw.replace(b"\0", b"").lower()
+    violations = 0
     for word in re.finditer(rb"[a-z]{5,}", data):
         for length, hashes in FINGERPRINTS.items():
             for i in range(word.start(), word.end() - length + 1):
@@ -33,7 +34,13 @@ def check(raw, location):
                         context = before + b" [...] " + after
                         check(context, "binary context")
                         print("Redacted binary context", repr(context))
+                        violations += 1
+                        if violations < 8:
+                            continue
                     raise SystemExit("Publication policy violation in " + location)
+
+    if violations:
+        raise SystemExit("Publication policy violation in " + location)
 
 
 def git(*args):

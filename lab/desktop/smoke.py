@@ -29,14 +29,17 @@ class Page(http.server.BaseHTTPRequestHandler):
         print("Loopback", self.path, flush=True)
 
 
-def check(exe, root, url):
+def check(exe, root, url, home=False):
     hits.clear()
     result = root / "CoveLabDesktop" / "result.txt"
     result.unlink(missing_ok=True)
     env = dict(os.environ, COVE_LAB_ROOT=str(root), COVE_TEST_DESKTOP="1")
+    if home:
+        env["COVE_TEST_HOME"] = "1"
+    print("Testing Start Page" if home else "Testing launch URL", flush=True)
     with subprocess.Popen([exe, url], env=env) as child:
         try:
-            deadline = time.monotonic() + 260
+            deadline = time.monotonic() + 160
             status = None
             while child.poll() is None and time.monotonic() < deadline:
                 if result.exists() and result.stat().st_size:
@@ -47,6 +50,8 @@ def check(exe, root, url):
                     if stage != status:
                         print("Profile", stage, flush=True)
                         status = stage
+                        if "CoveDesk" in stage:
+                            deadline = min(deadline, time.monotonic() + 45)
                 time.sleep(0.25)
             if not result.exists() or result.read_text() != "PASS":
                 if result.exists():
@@ -74,5 +79,5 @@ if __name__ == "__main__":
                     f"http://127.0.0.1:{server.server_port}/start")
             check(*test)
             time.sleep(3)
-            check(*test)
+            check(*test, home=True)
         server.shutdown()

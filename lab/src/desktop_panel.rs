@@ -6,7 +6,7 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
         geometry: async_channel::Sender<[i32; 5]>,
-        check: Option<std::path::PathBuf>,
+        check: Option<(std::path::PathBuf, Option<String>)>,
     ) -> Self {
         let focus = cx.focus_handle();
         cx.spawn(async move |this, cx| {
@@ -87,7 +87,7 @@ impl Panel {
                 if v.check.is_some() {
                     eprintln!("{s}")
                 }
-                if let Some(f) = &v.check {
+                if let Some((f, _)) = &v.check {
                     let _ = std::fs::write(f, &s);
                 }
                 v.status = Some(s);
@@ -121,15 +121,21 @@ impl Panel {
             return;
         }
         view.status = None;
-        let Some(output) = view.check.clone() else {
+        let Some((output, from_home)) = view.check.clone() else {
             return;
         };
         let step = view.step;
         let url = name(&self.here()["url"]);
         let title = name(&self.here()["title"]);
-        if step == 0 && title == "Cove first check" && url.ends_with("/start") {
-            let next = url.replace("/start", "/next");
-            self.desktop.as_mut().unwrap().step = 1;
+        let target = match (from_home, step) {
+            (Some(start), 0) if self.home() => Some((start, 3)),
+            (None, 0) | (Some(_), 3) if title == "Cove first check" && url.ends_with("/start") => {
+                Some((url.replace("/start", "/next"), 1))
+            }
+            _ => None,
+        };
+        if let Some((next, stage)) = target {
+            self.desktop.as_mut().unwrap().step = stage;
             cx.spawn(async move |this, cx| {
                 for (key, mods) in [("l", 1), (next.as_str(), 32), ("\r", 0)] {
                     cx.background_executor()

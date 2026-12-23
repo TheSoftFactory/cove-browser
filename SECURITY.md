@@ -2,7 +2,11 @@
 
 Cove is a browser preview. The browser has not had an independent security audit. Treat builds as development software and keep a current browser available for sensitive activity.
 
-## Chromium and GPUI preview
+## Chromium and GPUI on Windows and Linux
+
+[Desktop verification and recovery](lab/desktop/README.md) covers the separate Ed25519 channel, manual install, engine pin and sandbox. The launchers verify the entire extracted engine tree on each start. A small C++ helper attaches a browser window to the GPUI window after checking process ownership. The privileged workspace extension uses native messaging. Windows registers the host under the current user. Chromium remains responsible for its own security, site permissions and credential storage. Prefer a dedicated OS account for testing, especially with X11. Keep sensitive profiles in an established browser. Automated checks do not establish isolation from hostile software on the same desktop.
+
+## Chromium and GPUI on Apple silicon
 
 Lab uses a pinned third-party engine and a privileged workspace extension. Review [the browser permissions and Keychain model](lab/README.md#storage-and-local-signing), [the separate signed update channel](lab/UPDATES.md) and [open checks](lab/READINESS.md). Automatic checks contact GitHub. Lab has no Apple notarization. Treat extensions as software with access to the sites you permit. Use disposable profiles for tests. Avoid signing into sensitive services in this preview.
 
