@@ -80,4 +80,7 @@ if __name__ == "__main__":
             check(*test)
             time.sleep(3)
             check(*test, home=True)
+            if sys.platform.startswith("linux"):
+                time.sleep(3)
+                check(*test, home=True)
         server.shutdown()

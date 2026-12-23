@@ -31,9 +31,15 @@ def check(raw, location):
                 if hashlib.sha256(data[i:i + length]).hexdigest() in hashes:
                     if location == "file" and os.getenv("COVE_BINARY_DIAGNOSTICS"):
                         before, after = data[max(0, i - 48):i], data[i + length:i + length + 48]
-                        context = before + b" [...] " + after
-                        check(context, "binary context")
-                        print("Redacted binary context", repr(context))
+                        # Never emit another match from nearby constants.
+                        for length_hint in (48, 24, 12, 4):
+                            context = before[-length_hint:] + b" [...] " + after[:length_hint]
+                            try:
+                                check(context, "binary context")
+                            except SystemExit:
+                                continue
+                            print("Redacted binary context", repr(context))
+                            break
                         violations += 1
                         if violations < 8:
                             continue

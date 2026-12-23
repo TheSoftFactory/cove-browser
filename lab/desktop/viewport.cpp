@@ -352,19 +352,37 @@ struct Viewport {
         XFree(windows);
     }
 
-    bool embedded() const {
-        Window top, ancestor, *children = nullptr;
+    Window ancestor() const {
+        Window top, owner, *children = nullptr;
         unsigned int count;
-        if (!XQueryTree(display, child, &top, &ancestor, &children, &count)) return false;
+        if (!XQueryTree(display, child, &top, &owner, &children, &count)) return None;
         XFree(children);
-        return ancestor == parent;
+        return owner;
     }
+
+    bool embedded() const { return ancestor() == parent; }
 
     bool attach() const {
         if (!owned(parent, shell) || !owned(child, browser)) return false;
         XSelectInput(display, child, StructureNotifyMask);
-        XReparentWindow(display, child, parent, 0, 0);
-        return embedded();
+        // A reparenting window manager may still be installing its frame.
+        // Request withdrawal first and let it return the client to the root.
+        // Otherwise it can steal the child back during the first resize.
+        const uint64_t deadline = now_ms() + 2000;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (!owned(parent, shell) || !owned(child, browser)) return false;
+            if (!XWithdrawWindow(display, child, DefaultScreen(display))) return false;
+            XSync(display, False);
+            while (ancestor() != root) {
+                if (now_ms() >= deadline || !owned(child, browser)) return false;
+                usleep(10000);
+            }
+            if (!owned(parent, shell) || !owned(child, browser)) return false;
+            XReparentWindow(display, child, parent, 0, 0);
+            XSync(display, False);
+            if (embedded()) return true;
+        }
+        return false;
     }
 
     void focus(Window from, Window to) const {

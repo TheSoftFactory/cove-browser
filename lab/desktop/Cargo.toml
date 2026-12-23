@@ -58,9 +58,6 @@ unsafe_code = "forbid"
 [profile.release]
 strip = true
 
-[profile.release.package.cove-lab-desktop]
-codegen-units = 1
-
 [features]
 visual-test = []
 
