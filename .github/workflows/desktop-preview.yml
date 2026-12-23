@@ -57,6 +57,9 @@ jobs:
             lab/desktop/target/release
           key: browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-${{ github.sha }}
       - run: cargo test --release --locked
+      - name: Link and verify Windows release label
+        if: runner.os == 'Windows'
+        run: python -B windows_candidate.py
       - name: Inspect executable
         id: inspect
         env:
