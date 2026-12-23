@@ -20,7 +20,7 @@ const viewport=document.querySelector('main');
 const stage=document.querySelector('#stage');
 const detail=document.querySelector('#status');
 const mixed=BENCH_MIXED;
-const countFrames=location.hash==='#count';
+const countFrames=location.hash==='#count'||location.hash==='#observe';
 const round=n=>Math.round(n*100)/100;
 let hidden=false;
 document.addEventListener('visibilitychange',()=>{ if(document.hidden) hidden=true });
@@ -59,16 +59,23 @@ async function play(name,signal){
     if(mixed)video.className='corner';
     viewport.append(video);
     let waiting=0,stalls=0,started=0,first=0,waitingMs=0;
+    const waits=[];
+    let initialBufferMs=0;
+    const ahead=()=>video.buffered.length?round(1000*(video.buffered.end(0)-video.currentTime)):0;
     const start=performance.now();
     const complete=new Promise((resolve,reject)=>{
         video.onended=resolve;
         video.onerror=()=>reject(new Error('media error '+video.error?.code+' '+(video.error?.message||'')));
     });
     video.onwaiting=()=>{
-        if(started && !waiting){waiting=performance.now();stalls++}
+        if(started && !waiting){
+            waiting=performance.now();
+            stalls++;
+            if(waits.length<20)waits.push({position_ms:round(video.currentTime*1000),buffer_ms:ahead()});
+        }
     };
     video.onplaying=()=>{
-        if(!started)started=performance.now();
+        if(!started){started=performance.now();initialBufferMs=ahead()}
         if(waiting){waitingMs+=performance.now()-waiting;waiting=0}
     };
     // Only the separate cross-check installs a callback for every frame.
@@ -94,6 +101,7 @@ async function play(name,signal){
         width:video.videoWidth,height:video.videoHeight,total,dropped,played,
         dropped_pct:total?round(100*dropped/total):null,
         first_frame_ms:first?round(first-start):null,
+        first_playing_ms:round(started-start),initial_buffer_ms:initialBufferMs,waits,
         elapsed_ms:round(end-started),stalls,waiting_ms:round(waitingMs),
         delivered_fps:total===Math.round(60*video.duration)?round(1000*played/(end-started)):null,
         duration_s:round(video.duration),...(countFrames?{counters}:{})
@@ -292,17 +300,21 @@ async function render(signal){
         p99_ms:pct(.99),over_25ms:intervals.filter(n=>n>25).length,drain_ms:round(drain)};
 }
 async function simultaneous(signal){
-    const [graphics,video]=await Promise.all([render(signal),play('sustained.mp4',signal)]);
+    const clip=location.hash==='#mixed4k'?'sustained-4k.mp4':'sustained.mp4';
+    const [graphics,video]=await Promise.all([render(signal),play(clip,signal)]);
     return {graphics,video};
 }
 async function main(){
-    if(mixed){
-        await measure('mixed','WebGPU and 1080p60 video · 60 seconds',simultaneous);
+    if(location.hash==='#check4k'){
+        await measure('large.mp4','4K60 · H.264',signal=>play('large.mp4',signal));
+    }else if(mixed){
+        const resolution=location.hash==='#mixed4k'?'4K60':'1080p60';
+        await measure('mixed','WebGPU and '+resolution+' video · 60 seconds',simultaneous);
     }else{
         for(const [name,title] of [['motion.mp4','1080p60 · H.264'],['motion.webm','1080p60 · VP9'],['large.mp4','4K60 · H.264']]){
             await measure(name,title,signal=>play(name,signal));
         }
-        if(!countFrames)await measure('webgpu','WebGPU · 4,096 objects',render);
+        if(location.hash!=='#count')await measure('webgpu','WebGPU · 4,096 objects',render);
     }
     stage.textContent='Complete';
     detail.textContent='You can close this tab';

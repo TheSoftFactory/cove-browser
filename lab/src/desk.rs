@@ -109,6 +109,34 @@ impl Desk {
         let theme = (v["theme"].as_u64().unwrap_or_default() % 6) as usize;
         let name = label(text);
         match op {
+            "protection" => {
+                let action = v["action"].as_str().unwrap_or_default();
+                let tab = self
+                    .live
+                    .iter()
+                    .find(|t| {
+                        t["id"] == v["live"]
+                            && t["active"] == true
+                            && t["win"] == self.selected_window
+                    })
+                    .ok_or("The active tab changed")?;
+                let state = &tab["protection"];
+                if !matches!(
+                    action,
+                    "trackingOn" | "trackingOff" | "allowTrackers" | "blockTrackers"
+                ) || !state["enabled"].is_boolean()
+                    || state["host"] != v["site"]
+                    || state["exception"] != v["exception"]
+                {
+                    return Err("Refresh tracker preferences for this tab".into());
+                }
+                self.js(
+                    "browser",
+                    json!({"op":action, "live":tab["id"],"win":self.selected_window,
+                    "site":state["host"],"exception":state["exception"]}),
+                );
+                return Ok(());
+            }
             "browser" => {
                 let op = v["action"].as_str().unwrap_or_default();
                 let live = v["live"].as_u64().unwrap_or(0);
@@ -741,6 +769,36 @@ pub use session::serve;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tracking_control_is_bound_to_the_active_tab_and_current_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = Desk::open(dir.path().join("desk")).unwrap();
+        desk.selected_window = 7;
+        desk.live.push(json!({"id":33,"win":7,"active":true,
+            "url":"https://shop.example.org/private?q=personal",
+            "protection":{"enabled":true,"host":"shop.example.org","exception":""}}));
+        let msg = json!({"op":"protection","action":"allowTrackers","live":33,
+            "site":"shop.example.org","exception":""});
+        desk.command(msg.clone()).unwrap();
+        assert_eq!(
+            desk.events.last().unwrap()["value"],
+            json!({"op":"allowTrackers",
+            "win":7,"live":33,"site":"shop.example.org","exception":""})
+        );
+        desk.events.clear();
+        for (key, invalid) in [
+            ("action", json!("launch")),
+            ("site", json!("example.org")),
+            ("live", json!(0)),
+        ] {
+            let mut stale = msg.clone();
+            stale[key] = invalid;
+            assert!(desk.command(stale).is_err());
+        }
+        desk.selected_window = 8;
+        assert!(desk.command(msg).is_err());
+        assert!(desk.events.is_empty());
+    }
     #[test]
     fn saves_only_regular_links_and_restores_closed_tabs() {
         let dir = tempfile::tempdir().unwrap();

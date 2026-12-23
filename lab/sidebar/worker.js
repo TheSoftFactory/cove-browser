@@ -4,6 +4,54 @@ let queue=Promise.resolve();
 let port, timer, backgroundTimer, revision=0, previous='', applying=0;
 const closed=new Set(), hints=new Map(), temporary=new Set();
 const web=t=>t && !t.incognito && /^https?:\/\//.test(t.url||'');
+// Static blocks apply before a worker wakes. Store exceptions in the engine
+// itself, so they also apply to the first request after reopening a profile.
+const network=chrome.declarativeNetRequest;
+const profileAllow=1001, siteAllow=1002;
+let policy;
+async function readPolicy(){
+    const rules=await network.getDynamicRules();
+    policy={enabled:!rules.some(r=>r.id===profileAllow),
+        sites:rules.find(r=>r.id===siteAllow)?.condition.topDomains||[]};
+}
+function trackingHost(t){
+    if(!web(t))return '';
+    const host=new URL(t.url).hostname.replace(/\.$/,'');
+    // Never turn a partial display string into a network permission.
+    return host.length<=253 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)?host:'';
+}
+function exception(host){
+    return policy.sites.find(h=>host===h||host.endsWith('.'+h))||'';
+}
+async function changeProtection(t,m){
+    if(!network||!t)return;
+    await readPolicy();
+    t=await checked(t.id);
+    if(!t?.active||t.windowId!==m.win||t.pendingUrl)return;
+    const global=m.op==='trackingOn'||m.op==='trackingOff';
+    const id=global?profileAllow:siteAllow;
+    const condition={domainType:'thirdParty',resourceTypes:['script']};
+    let allow=m.op==='trackingOff';
+    if(!global){
+        const host=trackingHost(t);
+        if(!host||host!==m.site||!policy.enabled)return;
+        const sites=new Set(policy.sites);
+        const match=exception(host);
+        if(m.op==='allowTrackers'){
+            if(match)return;
+            sites.add(host);
+        }else if(m.op==='blockTrackers'&&match&&match===m.exception){
+            sites.delete(match);
+        }else return;
+        allow=sites.size>0;
+        // An empty topDomains array would be invalid. An omitted one
+        // would accidentally turn the last removal into a global bypass.
+        if(allow)condition.topDomains=[...sites].sort((a,b)=>b.length-a.length);
+    }
+    const rule={id,priority:2,action:{type:'allow'},condition};
+    await network.updateDynamicRules({removeRuleIds:[id],addRules:allow?[rule]:[]});
+    await readPolicy();
+}
 const clean=s=>String(s||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,128);
 function listing(address) {
     try {
@@ -46,7 +94,9 @@ async function refresh(){
             if(t.incognito||!Number.isSafeInteger(t.id)||t.id<0)continue;
             let site='';
             try {site=new URL(t.url).hostname.slice(0,90)}catch{}
+            const host=policy&&t.active?trackingHost(t):'';
             tabs.push({id:t.id,win:id,site,active:!!t.active,
+                protection:policy&&t.active?{enabled:policy.enabled,host,exception:exception(host)}:undefined,
                 home:type==='normal'&&['chrome://newtab/','chrome://new-tab-page/','chrome://new-tab-page-third-party/'].includes(t.url),title:clean(t.title),pinned:!!t.pinned,
                 loading:t.status==='loading',sleep:!!canSleep(t),discarded:!!t.discarded,
                 split:t.splitViewId>=0,peek:temporary.has(t.id),listing:listing(t.url),hint:hints.get(t.id)||0,
@@ -124,6 +174,9 @@ async function command({event,value:m}){
     if(m.op==='window'){await chrome.windows.create({type:'normal'});return}
     if(m.op==='private'){await chrome.windows.create({incognito:true});return}
     const t=await checked(m.live);
+    if(['trackingOn','trackingOff','allowTrackers','blockTrackers'].includes(m.op)){
+        return changeProtection(t,m);
+    }
     if(m.op==='launch'){
         const u=new URL(m.url);
         if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return;
@@ -240,4 +293,5 @@ chrome.action.onClicked.addListener(async t=>{
 chrome.commands.onCommand.addListener((page,t)=>port?.postMessage({op:'shortcut',page,win:t?.windowId}));
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
+if(network)queue=queue.then(readPolicy).then(schedule).catch(()=>{});
 connect();

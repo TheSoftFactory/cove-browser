@@ -20,3 +20,5 @@ encode_clip large.mp4 3840x2160 24000 -c:v libx264 -preset ultrafast -movflags +
 # Repeat the encoded pattern for the minute-long mixed workload.
 "$ffmpeg" -nostdin -n -hide_banner -loglevel error -stream_loop 4 \
     -i "$out/motion.mp4" -c copy -movflags +faststart "$out/sustained.mp4"
+"$ffmpeg" -nostdin -n -hide_banner -loglevel error -stream_loop 4 \
+    -i "$out/large.mp4" -c copy -movflags +faststart "$out/sustained-4k.mp4"

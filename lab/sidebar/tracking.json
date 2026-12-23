@@ -1,0 +1,90 @@
+[
+  {
+    "id": 1, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty",
+      "resourceTypes": ["script"], "requestDomains": [
+      "google-analytics.com",
+      "static.hotjar.com",
+      "script.hotjar.com",
+      "script.crazyegg.com",
+      "scripts.clarity.ms",
+      "bat.bing.com",
+      "cdn.parsely.com",
+      "static.cloudflareinsights.com",
+      "cdn.mouseflow.com",
+      "cdn.heapanalytics.com",
+      "cdn.fullstory.com",
+      "rs.fullstory.com",
+      "cdn.mxpnl.com",
+      "cdn.lr-ingest.com",
+      "edge.fullstory.com",
+      "t.contentsquare.net",
+      "cdn.quantserve.com",
+      "sb.scorecardresearch.com"
+    ]}
+  },
+  {
+    "id": 2, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||googletagmanager.com/gtag/js^"}
+  },
+  {
+    "id": 3, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||googletagmanager.com/gtm.js^"}
+  },
+  {
+    "id": 4, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||connect.facebook.net/*/fbevents.js^"}
+  },
+  {
+    "id": 5, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||connect.facebook.net/signals/"}
+  },
+  {
+    "id": 6, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||snap.licdn.com/li.lms-analytics/"}
+  },
+  {
+    "id": 7, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||s.pinimg.com/ct/"}
+  },
+  {
+    "id": 8, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||sc-static.net/scevent.min.js^"}
+  },
+  {
+    "id": 9, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||analytics.tiktok.com/i18n/pixel/"}
+  },
+  {
+    "id": 10, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||static.ads-twitter.com/uwt.js^"}
+  },
+  {
+    "id": 11, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||clarity.ms/tag/"}
+  },
+  {
+    "id": 12, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||securepubads.g.doubleclick.net/tag/js/gpt.js^"}
+  },
+  {
+    "id": 13, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||googleads.g.doubleclick.net/pagead/viewthroughconversion/"}
+  },
+  {
+    "id": 14, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||c.amazon-adsystem.com/aax2/apstag.js^"}
+  },
+  {
+    "id": 15, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||pub.doubleverify.com/dvtag/"}
+  },
+  {
+    "id": 16, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||cdn.segment.com/analytics.js/"}
+  },
+  {
+    "id": 17, "priority": 1, "action": {"type": "block"},
+    "condition": {"domainType": "thirdParty", "resourceTypes": ["script"], "urlFilter": "||cdn.amplitude.com/libs/analytics-browser"}
+  }
+]

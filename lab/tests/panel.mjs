@@ -3,8 +3,20 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createHash} from 'node:crypto';
 const manifest=JSON.parse(readFileSync('sidebar/manifest.json'));
-assert.deepEqual(manifest.permissions.sort(),['alarms','nativeMessaging','scripting','storage','tabs']);
+assert.deepEqual(manifest.permissions.sort(),['alarms','declarativeNetRequest','nativeMessaging','scripting','storage','tabs']);
 assert.equal(manifest.host_permissions,undefined);
+assert.deepEqual(manifest.declarative_net_request.rule_resources,
+    [{id:'tracking',enabled:true,path:'tracking.json'}]);
+const filters=JSON.parse(readFileSync('sidebar/tracking.json'));
+assert(filters.length>0);
+assert.equal(new Set(filters.map(r=>r.id)).size,filters.length);
+for(const rule of filters){
+    assert.equal(rule.priority,1);
+    assert.equal(rule.action.type,'block');
+    assert.equal(rule.condition.domainType,'thirdParty');
+    assert.deepEqual(rule.condition.resourceTypes,['script']);
+    assert(rule.condition.requestDomains?.length||rule.condition.urlFilter?.startsWith('||'));
+}
 const id = createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex')
     .slice(0,32).replace(/./g, x => String.fromCharCode(97+parseInt(x,16)));
 assert.equal(id,'opjciplnnhjcihlmfbhacgfiaelhilck');
@@ -32,6 +44,13 @@ const chrome={
     create:ops.create,update:ops.update,remove:ops.remove,reload:ops.reload,discard:ops.discard}
 };
 const ctx={chrome,URL,console,setTimeout,clearTimeout};
+let dynamic=[];
+chrome.declarativeNetRequest={
+    getDynamicRules:async()=>dynamic,
+    updateDynamicRules:async({removeRuleIds,addRules})=>{
+        dynamic=dynamic.filter(r=>!removeRuleIds.includes(r.id)).concat(addRules);
+    }
+};
 runInNewContext(readFileSync('sidebar/worker.js','utf8'),ctx);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 await wait(140);
@@ -43,6 +62,36 @@ assert.equal(state.tabs[0].site,'example.org');
 assert.equal(state.tabs[2].sleep,true);
 assert(!JSON.stringify(state).toLowerCase().includes('private'));
 const send=value=>port.onMessage.fn({event:'browser',value});
+assert.equal(state.tabs[0].protection.enabled,true);
+assert.equal(state.tabs[2].protection,undefined);
+{
+    const allow={op:'allowTrackers',live:3,win:7,site:'example.org'};
+    for(const stale of [{win:8},{live:5},{live:8},{site:'org'}])send({...allow,...stale});
+    await wait(25);
+    assert.deepEqual(dynamic,[]);
+    send(allow);
+    await wait(120);
+    assert.equal(dynamic.length,1);
+    assert.deepEqual([...dynamic[0].condition.topDomains],['example.org']);
+    assert.equal(sent.at(-1).tabs[0].protection.exception,'example.org');
+    tabs[0].url='https://shop.example.org/';
+    chrome.tabs.onActivated.fn();
+    await wait(120);
+    assert.equal(sent.at(-1).tabs[0].protection.exception,'example.org');
+    tabs[0].url='https://otherexample.org/';
+    chrome.tabs.onActivated.fn();
+    await wait(120);
+    assert.equal(sent.at(-1).tabs[0].protection.exception,'');
+    tabs[0].url='https://example.org/';
+    send({...allow,op:'blockTrackers',exception:'otherexample.org'});
+    await wait(25);
+    assert.equal(dynamic.length,1);
+    send({...allow,op:'blockTrackers',exception:'example.org'});
+    await wait(120);
+    assert.deepEqual(dynamic,[]);
+    assert.equal(sent.at(-1).tabs[0].protection.exception,'');
+    console.log('Site exceptions, subdomains, stale selections and removal passed');
+}
 for(const m of [{op:'close',live:8},{op:'close',live:-2},{op:'launch',url:'file:///tmp'},
     {op:'launch',url:'https://user:pass@example.org/'},{op:'sleep',live:3,url:tabs[0].url},
     {op:'sleep',live:5,url:'https://changed.example/'},{op:'eval'},null])send(m);

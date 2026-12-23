@@ -841,6 +841,43 @@ impl Ui<'_, '_> {
             }
             "canvas" => return self.easel(p),
             "prefs" => {
+                let protection = &here["protection"];
+                if let Some(enabled) = protection["enabled"].as_bool() {
+                    let host = name(&protection["host"]);
+                    let exception = name(&protection["exception"]);
+                    let change = |op: &str| {
+                        json!({"op":"protection","action":op,"live":here["id"],
+                            "site":host,"exception":exception})
+                    };
+                    v.push(self.title("THIRD-PARTY TRACKING SCRIPTS"));
+                    v.push(if enabled {
+                        self.item(
+                            "Blocking on · Turn off for this profile",
+                            change("trackingOff"),
+                        )
+                    } else {
+                        self.item(
+                            "Blocking off · Turn on for this profile",
+                            change("trackingOn"),
+                        )
+                    });
+                    if enabled && !host.is_empty() {
+                        if exception.is_empty() {
+                            v.push(self.item(format!("Allow on {host}"), ask(
+                                &format!("Allow tracking scripts on {host} and its subdomains in this profile?"),
+                                change("allowTrackers"),
+                            )));
+                        } else {
+                            v.push(self.item(
+                                format!("Remove exception for {exception}"),
+                                change("blockTrackers"),
+                            ));
+                        }
+                    }
+                    v.push(self.note(
+                        "Applies to regular windows. Reload open pages for changes to take effect.",
+                    ));
+                }
                 let pref = |engine: &Value, hours: &Value| json!({"op":"preferences","text":engine,"value":hours,"clock":s["clock24"]});
                 v.push(self.title("SEARCH ENGINE"));
                 for engine in ["DuckDuckGo", "Google", "Bing"] {

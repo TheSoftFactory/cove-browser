@@ -46,7 +46,7 @@ static void testKey(CoveSurface *s,NSString *key,unsigned short code,NSEventModi
         characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code]];
 }
 static void checkGestures(void){
-    for(int tick=1;tick<=28;tick++){
+    for(int tick=1;tick<=40;tick++){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,tick*500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             for(CoveSurface *s in surfaces.objectEnumerator)if(s.token==1){
                 switch(tick){
@@ -85,9 +85,19 @@ static void checkGestures(void){
                         break;
                     }
                     case 20:clickTest(s,s.inset+55,85);break;
-                    case 22:menuCommand(s.browser,1);break;
+                    case 22:panel_key(s.token,",",1);break;
+                    case 24:captureWindow(s.browser,24);break;
+                    // Allow tracking scripts on the loopback host, confirm,
+                    // then remove the exception through the native controls.
+                    case 25:clickTest(s,460,247);break;
                     case 26:captureWindow(s.browser,26);break;
-                    case 28:fprintf(stderr,"COVE toolbar editor=done\n");break;
+                    case 27:clickTest(s,665,404);break;
+                    case 30:captureWindow(s.browser,30);break;
+                    case 31:clickTest(s,460,247);break;
+                    case 33:panel_key(s.token,"\033",0);break;
+                    case 34:menuCommand(s.browser,1);break;
+                    case 38:captureWindow(s.browser,38);break;
+                    case 40:fprintf(stderr,"COVE toolbar editor=done\n");break;
                 }
             }
         });

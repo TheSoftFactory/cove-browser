@@ -98,6 +98,16 @@ const testBase='BASE';
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 chrome.runtime.onInstalled.addListener(async()=>{
     if(gesturesOnly){
+        const applyChange=changeProtection;
+        changeProtection=async(t,m)=>{
+            await applyChange(t,m);
+            const rules=await chrome.declarativeNetRequest.getDynamicRules();
+            const exception=rules.find(rule=>rule.id===siteAllow);
+            if(m.op==='allowTrackers'&&exception?.condition.topDomains?.join(',')==='127.0.0.1')
+                await fetch(testBase+'/verified/allow');
+            if(m.op==='blockTrackers'&&!exception)
+                await fetch(testBase+'/verified/restore');
+        };
         chrome.tabs.onUpdated.addListener(async(id,change,t)=>{
             if(change.status!=='complete'||!t.url?.startsWith(testBase))return;
             if(t.url===testBase+'/peek'||t.url===testBase+'/split'){
@@ -198,6 +208,8 @@ chrome.runtime.onInstalled.addListener(async()=>{
             "/typed",
             "/verified/peek/true/true",
             "/verified/split/true/false",
+            "/verified/allow",
+            "/verified/restore",
         } <= site.hits
         assert not any(
             t["url"] == base + "/peek" for t in state["tabs"] + state["archive"]

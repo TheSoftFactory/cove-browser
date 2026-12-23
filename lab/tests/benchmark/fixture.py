@@ -25,6 +25,7 @@ def fixture(
     lab033=False,
     lab034=False,
     lab035=False,
+    lab036=False,
 ):
     # Test exactly the lab's embedded build. No reads of a personal keychain.
     if (home / "Local State").exists():
@@ -33,6 +34,15 @@ def fixture(
     flags = re.findall(
         r'"(--[^"]+)"', source.split("const BROWSER_FLAGS:")[1].split("];")[0]
     )
+    if lab036 or lab035 or lab034 or lab033 or previous or control:
+        flags = [
+            ",".join(
+                entry
+                for entry in flag.split(",")
+                if not entry.startswith("JointMediaOptimizer:")
+            )
+            for flag in flags
+        ]
     if lab035 or lab034 or lab033 or previous or control:
         flags = [
             "--js-flags=--optimize-for-size --memory-reducer-gc-count=1 --gc-memory-reducer-start-delay-ms=15000"

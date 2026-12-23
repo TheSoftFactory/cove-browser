@@ -31,7 +31,9 @@ const BROWSER_FLAGS: &[&str] = &[
     // pages hidden while loading. Limit strongly retained resources only.
     // Cache fewer empty PartitionAlloc spans. The foreground keeps more
     // room for reuse than a hidden renderer. This does not cap live allocations.
-    "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576,PartitionAllocAdjustSizeWhenInForeground:background-ring-size/16/foreground-ring-size/128,PartitionAllocLargeEmptySlotSpanRing:ring-size/16",
+    // A slightly deeper decoded queue absorbs the opening bitrate burst of
+    // high-resolution video. Keep Chromium in charge of low-delay playback.
+    "--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/15,MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576,PartitionAllocAdjustSizeWhenInForeground:background-ring-size/16/foreground-ring-size/128,PartitionAllocLargeEmptySlotSpanRing:ring-size/16,JointMediaOptimizer:MediaInitialBufferingSizeForHaveEnough/6",
     // Reduce lookahead for lazy images and frames on fast or unclassified
     // connections. Preserve eager content and the slow-network defaults.
     "--blink-settings=lazyLoadingImageMarginPx4G=480,lazyLoadingImageMarginPxUnknown=960,lazyLoadingFrameMarginPx4G=800,lazyLoadingFrameMarginPxUnknown=1600",
@@ -255,7 +257,8 @@ mod tests {
                 "IntensiveWakeUpThrottling:grace_period_seconds/15",
                 "MemoryCacheStrongReference:memory_cache_strong_ref_total_size_threshold/4194304/memory_cache_strong_ref_resource_size_threshold/1048576",
                 "PartitionAllocAdjustSizeWhenInForeground:background-ring-size/16/foreground-ring-size/128",
-                "PartitionAllocLargeEmptySlotSpanRing:ring-size/16"
+                "PartitionAllocLargeEmptySlotSpanRing:ring-size/16",
+                "JointMediaOptimizer:MediaInitialBufferingSizeForHaveEnough/6"
             ]
         );
         let blink: Vec<_> = BROWSER_FLAGS

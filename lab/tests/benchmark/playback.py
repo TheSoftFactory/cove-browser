@@ -158,17 +158,28 @@ def open_background(cmd, env):
 def run(args):
     with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Handler) as s:
         s.clips = args.clips.resolve()
-        s.mixed = args.mixed
+        s.mixed = args.mixed or args.mixed_4k
         s.rates = SUSTAINED if s.mixed else CLIPS
+        if args.mixed_4k:
+            s.rates = {"sustained-4k.mp4": CLIPS["large.mp4"]}
         s.stages = ["mixed"] if s.mixed else list(CLIPS)
         if not s.mixed and not args.count_frames:
             s.stages.append("webgpu")
+        if args.check_4k:
+            s.rates = {"large.mp4": CLIPS["large.mp4"]}
+            s.stages = ["large.mp4"]
         assert all((s.clips / name).is_file() for name in s.rates)
         s.host = "127.0.0.1:" + str(s.server_port)
         s.route = "/" + secrets.token_hex(24) + "/"
         url = "http://" + s.host + s.route
         if args.count_frames:
             url += "#count"
+        if args.check_4k:
+            url += "#check4k"
+        if args.mixed_4k:
+            url += "#mixed4k"
+        if args.observe:
+            url += "#observe"
         s.done = threading.Event()
         s.results = []
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -189,7 +200,12 @@ def run(args):
                 cmd = [bench.app(args.browser)]
                 if args.browser == "lab":
                     env["COVE_WORKSPACE"] = str(home / "CoveDesk")
-                    cmd = fixture(Path(cmd[0]).parents[1], home, lab035=args.lab_035)
+                    cmd = fixture(
+                        Path(cmd[0]).parents[1],
+                        home,
+                        lab035=args.lab_035,
+                        lab036=args.lab_036,
+                    )
                 process = subprocess.Popen(
                     cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                 )
@@ -205,7 +221,14 @@ def run(args):
                     timeout=10,
                     check=True,
                 )
-            if not s.done.wait(133):
+            samples = []
+            deadline = time.monotonic() + 133
+            while (
+                args.check_4k and time.monotonic() < deadline and not s.done.wait(0.5)
+            ):
+                bench.sample(s.pid)
+                samples.append(bench.details[-1]["footprint_mib"])
+            if not s.done.wait(max(0, deadline - time.monotonic())):
                 raise TimeoutError("Timed out waiting for foreground playback")
             time.sleep(0.4)
             assert [row["name"] for row in s.results] == s.stages
@@ -214,11 +237,26 @@ def run(args):
                     {
                         "browser": args.browser,
                         "lab035": args.lab_035,
+                        "lab036": args.lab_036,
+                        "frame_callbacks": args.count_frames or args.observe,
                         "background_requests": 9 if args.multitask else 0,
+                        "playback_footprints_mib": samples,
                         "stages": s.results,
                     }
                 )
             )
+            if args.check_4k:
+                video = s.results[0]
+                if video["hidden"] or "error" in video:
+                    raise RuntimeError("4K playback did not complete in the foreground")
+                if (video["width"], video["height"], video["total"]) != (
+                    3840,
+                    2160,
+                    720,
+                ):
+                    raise RuntimeError("Incomplete 4K frame count")
+                if video["stalls"] or video["delivered_fps"] < 59:
+                    raise RuntimeError("4K playback stalled or fell below 59 FPS")
         finally:
             if process and process.poll() is None:
                 with contextlib.suppress(ProcessLookupError):
@@ -231,10 +269,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("browser", choices=["lab", "cove", "safari"])
     parser.add_argument("clips", type=Path)
-    parser.add_argument("--lab-035", action="store_true")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--lab-035", action="store_true")
+    reference.add_argument("--lab-036", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--check-4k", action="store_true", help="Require continuous paced 4K60 playback"
+    )
+    mode.add_argument(
         "--mixed", action="store_true", help="Play video over WebGPU for one minute"
+    )
+    mode.add_argument(
+        "--mixed-4k", action="store_true", help="Play 4K60 over WebGPU for one minute"
+    )
+    mode.add_argument(
+        "--observe", action="store_true", help="Count video callbacks and test WebGPU"
     )
     mode.add_argument(
         "--count-frames",
@@ -247,8 +296,8 @@ if __name__ == "__main__":
         help="Open nine public sites before the playback tests in disposable profiles",
     )
     options = parser.parse_args()
-    if options.lab_035 and options.browser != "lab":
-        parser.error("--lab-035 requires lab")
+    if (options.lab_035 or options.lab_036) and options.browser != "lab":
+        parser.error("Lab reference flags require lab")
     if options.multitask and options.browser == "safari":
         parser.error("Use --multitask only with a disposable profile")
     run(options)

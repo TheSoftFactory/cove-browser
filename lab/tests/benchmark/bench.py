@@ -193,6 +193,34 @@ chrome.runtime.onInstalled.addListener(async () => {
     return ext
 
 
+def unfiltered_fixture(sidebar, tmp, server):
+    """Turn off the profile setting in a disposable copy before dispatch."""
+    ext = Path(tmp).resolve() / "sidebar"
+    shutil.copytree(sidebar, ext)
+    manifest = json.loads((ext / "manifest.json").read_bytes())
+    manifest["host_permissions"] = ["http://127.0.0.1/*"]
+    (ext / "manifest.json").write_text(json.dumps(manifest))
+    server.unfiltered = "/" + secrets.token_hex(20)
+    server.verified_off = False
+    url = "http://" + server.authority + server.unfiltered
+    with (ext / "worker.js").open("a") as worker:
+        worker.write(
+            """
+chrome.runtime.onInstalled.addListener(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,2000));
+    const [tab]=await chrome.tabs.query({active:true});
+    await command({event:'browser',value:{op:'trackingOff',live:tab.id,win:tab.windowId}});
+    const result=await chrome.declarativeNetRequest.testMatchOutcome({
+        url:'https://www.google-analytics.com/analytics.js',type:'script',
+        initiator:'https://example.org/',topUrl:'https://example.org/'});
+    if(policy?.enabled===false && result.matchedRules.every(r=>r.rulesetId!=='tracking'))
+        await fetch(CHECK);
+});
+""".replace("CHECK", json.dumps(url))
+        )
+    return ext
+
+
 class TestServer(ThreadingHTTPServer):
     request_queue_size = 32
 
@@ -203,6 +231,14 @@ class Redirect(BaseHTTPRequestHandler):
 
     def do_GET(self):
         s = self.server
+        if (
+            self.path == getattr(s, "unfiltered", None)
+            and self.headers.get("Host") == s.authority
+        ):
+            s.verified_off = True
+            self.send_response(204)
+            self.end_headers()
+            return
         if hasattr(s, "gate") and self.headers.get("Host") == s.authority:
             if self.path == s.gate:
                 self.send_response(204 if s.start.wait(20) else 408)
@@ -267,6 +303,10 @@ def probe(build):
                     env["COVE_WORKSPACE"] = str(profile / "CoveDesk")
                     contents = Path(app(build)).parents[1]
                     ext = None
+                    if "--unfiltered" in sys.argv:
+                        ext = unfiltered_fixture(
+                            contents / "Resources/sidebar", tmp, web
+                        )
                     if "--sleep" in sys.argv:
                         ext = sleep_fixture(contents / "Resources/sidebar", tmp, web)
                     if "--created-hidden" in sys.argv:
@@ -282,6 +322,7 @@ def probe(build):
                         lab033="--lab-033" in sys.argv,
                         lab034="--lab-034" in sys.argv,
                         lab035="--lab-035" in sys.argv,
+                        lab036="--lab-036" in sys.argv,
                     )
                 process = subprocess.Popen(
                     cmd,
@@ -312,6 +353,10 @@ def probe(build):
                 launch.finish(a)
             observe(launch, start, 11)
             b = sample(pid)
+            if "--unfiltered" in sys.argv and not web.verified_off:
+                raise RuntimeError(
+                    "Could not verify the profile switch before dispatch"
+                )
             pre_dispatch = launch.finish(b) if launch is not None else None
             session = SessionCPU(b)
 
@@ -379,6 +424,9 @@ def probe(build):
                 "build": build,
                 "control": "--control" in sys.argv,
                 "test_keychain": build == "lab",
+                "profile_blocking_disabled_for_test": getattr(
+                    web, "verified_off", False
+                ),
                 "tuning": [
                     s
                     for s in cmd
@@ -513,9 +561,12 @@ if __name__ == "__main__":
         ["cove"],
         ["lab"],
         ["lab", "--control"],
+        ["lab", "--unfiltered"],
         ["lab", "--lab-033"],
         ["lab", "--lab-034"],
         ["lab", "--lab-035"],
+        ["lab", "--lab-036"],
+        ["lab", "--lab-036", "--created-hidden"],
         ["lab", "--lab-035", "--created-hidden"],
         ["lab", "--created-hidden"],
         ["lab", "--lab-034", "--created-hidden"],
@@ -523,7 +574,7 @@ if __name__ == "__main__":
         ["lab", "--sleep"],
     ):
         raise SystemExit(
-            "Usage: python3 bench.py [cove | lab [--control | --lab-035 [--created-hidden] | --lab-034 [--created-hidden] | --created-hidden | --lab-033 | --previous-flags | --sleep] | safari]"
+            "Usage: python3 bench.py [cove | lab [--control | --unfiltered | --lab-036 [--created-hidden] | --lab-035 [--created-hidden] | --lab-034 [--created-hidden] | --created-hidden | --lab-033 | --previous-flags | --sleep] | safari]"
         )
     extended = True
     probe(sys.argv[1])
