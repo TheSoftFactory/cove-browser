@@ -8,7 +8,7 @@ const web=t=>t && !t.incognito && /^https?:\/\//.test(t.url||'');
 // itself, so they also apply to the first request after reopening a profile.
 const network=chrome.declarativeNetRequest;
 const profileAllow=1001, siteAllow=1002;
-let policy;
+let policy, desktopFrames;
 async function readPolicy(){
     const rules=await network.getDynamicRules();
     policy={enabled:!rules.some(r=>r.id===profileAllow),
@@ -89,9 +89,9 @@ async function refresh(){
     for(const w of windows){
         if(w.incognito)continue;
         const {id,left,top,width,height,focused,type}=w;
-        geometry.push({id,left,top,width,height,focused,type});
+        geometry.push({id,left,top,width,height,focused,type,...desktopFrames?.offer(w)});
         for(const t of w.tabs||[]){
-            if(t.incognito||!Number.isSafeInteger(t.id)||t.id<0)continue;
+            if(desktopFrames?.marker(t)||t.incognito||!Number.isSafeInteger(t.id)||t.id<0)continue;
             let site='';
             try {site=new URL(t.url).hostname.slice(0,90)}catch{}
             const host=policy&&t.active?trackingHost(t):'';
@@ -166,6 +166,7 @@ async function command({event,value:m}){
         return;
     }
     if(event!=='browser'||typeof m?.op!=='string')return;
+    if(m.op==='frameBound')return desktopFrames?.finish(m.win,m.key);
     const options=m.win>0?{windowId:m.win}:{};
     if(m.op==='new'||Object.hasOwn(pages,m.op)){
         if(m.op!=='new')options.url=pages[m.op];

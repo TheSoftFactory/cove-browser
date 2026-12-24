@@ -1,11 +1,13 @@
 // GPUI owns this window. A single process-bound browser child covers just
 // the document rectangle. Hide it when a native dialog or Start Page is up.
-use crate::desktop_host::{Event, View};
+use crate::desktop_host::{Change, Surface, View};
 impl Panel {
     pub(crate) fn desktop(
         window: &mut Window,
         cx: &mut Context<Self>,
-        geometry: async_channel::Sender<[i32; 5]>,
+        id: u32,
+        geometry: async_channel::Sender<Change>,
+        root: std::path::PathBuf,
         check: Option<(std::path::PathBuf, Option<String>)>,
     ) -> Self {
         let focus = cx.focus_handle();
@@ -50,6 +52,11 @@ impl Panel {
             },
             desktop: Some(View {
                 focus,
+                root,
+                bound: 0,
+                local: false,
+                private: false,
+                inset: None,
                 geometry,
                 previous: [0; 5],
                 attached: false,
@@ -60,7 +67,7 @@ impl Panel {
             }),
             key_window: true,
             frame: [0, 0, 1180, 780],
-            id: 1,
+            id,
             width: 250,
             footer: 38,
             data: crate::SNAPSHOT.with_borrow(Clone::clone),
@@ -71,47 +78,81 @@ impl Panel {
     fn launch_status(&self) -> Option<String> {
         self.desktop.as_ref()?.status.clone()
     }
+    pub(crate) fn desktop_loading(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(v) = &mut self.desktop
+            && !v.private
+            && !v.local
+        {
+            v.status = Some(text);
+            cx.notify();
+        }
+    }
     pub(crate) fn desktop_event(
         &mut self,
-        event: Event,
+        event: Surface,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(v) = &mut self.desktop else { return };
         match event {
-            Event::Closed => window.remove_window(),
-            Event::Loading(s) => {
-                v.status = Some(s);
-            }
-            Event::Error(s) => {
-                if v.check.is_some() {
-                    eprintln!("{s}")
+            Surface::Closed => window.remove_window(),
+            Surface::Local => {
+                if v.bound == 0 && !v.failed {
+                    v.local = true;
+                    v.status = None;
+                    if !v.private {
+                        window.set_window_title("Cove Lab · Window");
+                    }
                 }
+            }
+            Surface::Error(s) => {
                 if let Some((f, _)) = &v.check {
                     let _ = std::fs::write(f, &s);
                 }
-                v.status = Some(s);
                 v.failed = true;
+                v.status = Some(s);
             }
-            Event::Attached => {
+            Surface::Attached => {
                 v.attached = true;
                 v.status = Some("Connecting the workspace…".into());
-                self.desktop_snapshot(cx);
             }
-            _ => {}
+            Surface::Frame(mut state) => {
+                v.inset = state["inset"].as_i64().filter(|n| *n >= 0);
+                if v.private || state["private"] == true {
+                    v.private = true;
+                    v.local = true;
+                    v.bound = 0;
+                    v.status = None;
+                    self.win = 0;
+                    state["private"] = json!(true);
+                    window.set_window_title("Cove Lab · Private");
+                }
+                let edit = state["locationFocus"] == true
+                    && self.browser["locationFocus"] != true
+                    && v.attached
+                    && v.status.is_none()
+                    && self.form.is_none();
+                if v.check.is_some() {
+                    eprintln!(
+                        "Frame {} · inset {:?} · {} controls · {} rows",
+                        self.id,
+                        v.inset,
+                        list(&state["actions"]).len(),
+                        list(&state["tabs"]).len()
+                    );
+                }
+                self.toolbar_state(state, cx);
+                if self.win != 0 {
+                    window.set_window_title("Cove Lab");
+                }
+                if edit {
+                    window.focus(&self.desktop.as_ref().unwrap().focus, cx);
+                    self.act(nav("address", &self.address().1), cx);
+                }
+            }
         }
+        self.desktop_snapshot(cx);
         cx.notify();
-    }
-    pub(crate) fn desktop_timeout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.win == 0 {
-            self.desktop_event(
-                Event::Error(
-                    "The Chromium workspace did not connect. Close Cove Lab and try again.".into(),
-                ),
-                window,
-                cx,
-            );
-        }
     }
     pub(super) fn desktop_snapshot(&mut self, cx: &mut Context<Self>) {
         let Some(view) = &mut self.desktop else {
@@ -120,10 +161,19 @@ impl Panel {
         if self.win == 0 || !view.attached || view.failed {
             return;
         }
+        if list(&self.data["windows"])
+            .iter()
+            .any(|w| w["id"] == self.win && w["frame"].is_string())
+        {
+            return;
+        }
         view.status = None;
         let Some((output, from_home)) = view.check.clone() else {
             return;
         };
+        if view.inset.is_none() {
+            return;
+        }
         let step = view.step;
         let url = name(&self.here()["url"]);
         let title = name(&self.here()["title"]);
@@ -171,32 +221,59 @@ impl Panel {
         ];
         let op = crate::take_menu_action(self.id);
         let live = self.here().clone();
-        match op {
-            1 | 3 | 4 | 5 | 6 => self.send(browser(
-                match op {
-                    1 => "new",
-                    3 => "close",
-                    4 => "reload",
-                    5 => "back",
-                    _ => "forward",
-                },
-                &live,
-            )),
-            11 => self.width = if self.width > 0 { 0 } else { 250 },
-            7 => self.notice = "Use Ctrl+F on the page".into(),
-            _ => {}
+        let native_op = match op {
+            1 => "new",
+            3 => "close",
+            4 => "reload",
+            5 => "back",
+            6 => "forward",
+            _ => "",
+        };
+        if op == 11 {
+            self.width = if self.width > 0 { 0 } else { 250 };
         }
-        if let Some(action) = self.toolbar_action.take() {
-            self.send(browser(
-                match name(&action["action"]) {
-                    "extensions" => "extensions",
-                    "site" => "privacy",
-                    _ => "settings",
-                },
-                &live,
-            ));
+        if op == 7 {
+            self.notice = "Use Ctrl+F on the page".into();
         }
-        let active = self.win != 0 && !self.modal() && !self.home();
+        if op == 12 {
+            window.toggle_fullscreen();
+        }
+        if !native_op.is_empty() {
+            if self.win != 0 {
+                self.send(browser(native_op, &live));
+            } else if let Some(v) = &self.desktop {
+                let _ = v
+                    .geometry
+                    .try_send(Change::Action(native_op.into(), 0, String::new()));
+            }
+        }
+        if let Some(m) = self.toolbar_action.take()
+            && let Some(v) = &self.desktop
+        {
+            let op = name(&m["action"]);
+            let (op, text) = match op {
+                "visit" if crate::model::web(name(&m["url"])).is_some() => (
+                    if m["new"] == true {
+                        "visitNew"
+                    } else {
+                        "visit"
+                    },
+                    name(&m["url"]),
+                ),
+                "site" | "menu" | "extensions" | "activate" | "pinned" | "window" | "private" => {
+                    (op, name(&m["label"]))
+                }
+                _ => ("", ""),
+            };
+            if !op.is_empty() {
+                let _ = v.geometry.try_send(Change::Action(
+                    op.into(),
+                    num(&m["index"]) as usize,
+                    text.to_string(),
+                ));
+            }
+        }
+        let active = !self.modal() && !self.home();
         if let Some(view) = &mut self.desktop {
             let scale = window.scale_factor();
             let scaled = |x: i32| (x as f32 * scale).round() as i32;
@@ -213,7 +290,7 @@ impl Panel {
                     window.focus(&view.focus, cx)
                 }
                 view.previous = bounds;
-                let _ = view.geometry.try_send(bounds);
+                let _ = view.geometry.try_send(Change::Layout(bounds));
             }
         }
     }
@@ -246,16 +323,30 @@ impl Panel {
                     s if mods.control => s,
                     s => key.key_char.as_deref().unwrap_or(s),
                 };
-                let handled = if mods.control && k == "v" {
+                let handled = if k == "f11" {
+                    w.toggle_fullscreen();
+                    true
+                } else if mods.control && k == "n" {
+                    let op = if mods.shift { "private" } else { "window" };
+                    if p.win == 0 {
+                        p.toolbar_action = Some(native(op));
+                        cx.notify();
+                    } else {
+                        p.send(browser(op, p.here()));
+                    }
+                    true
+                } else if mods.control && k == "v" {
                     cx.read_from_clipboard()
                         .and_then(|c| c.text())
                         .is_some_and(|s| p.key(&s, 32, cx))
-                } else if mods.control && k == "w" && p.win != 0 {
-                    p.send(browser("close", p.here()));
+                } else if mods.control && k == "w" {
+                    crate::menu(p.id, 3);
+                    cx.notify();
                     true
                 } else if mods.control && matches!(k, "r" | "b") {
                     if k == "r" {
-                        p.send(browser("reload", p.here()))
+                        crate::menu(p.id, 4);
+                        cx.notify();
                     } else {
                         crate::menu(p.id, 11);
                         cx.notify();

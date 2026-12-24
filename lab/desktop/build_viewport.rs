@@ -14,6 +14,12 @@ pub fn build() {
     };
     println!("cargo:rerun-if-changed={}", source.display());
 
+    for header in ["win_frame.h", "x11_frame.h"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            source.with_file_name(header).display()
+        );
+    }
     let compiler = cc::Build::new()
         .cpp(true)
         .std("c++17")
@@ -25,13 +31,43 @@ pub fn build() {
         .current_dir(env::var_os("OUT_DIR").unwrap())
         .arg(source);
     if compiler.is_like_msvc() {
-        command.args(["/Feviewport.exe", "user32.lib"]);
+        command.args([
+            "/Feviewport.exe",
+            "user32.lib",
+            "gdi32.lib",
+            "ole32.lib",
+            "oleaut32.lib",
+            "oleacc.lib",
+            "uuid.lib",
+        ]);
     } else {
         command.args(["-fno-exceptions", "-fno-rtti", "-o"]);
         if target == "windows" {
-            command.args(["viewport.exe", "-static", "-luser32"]);
+            command.args([
+                "viewport.exe",
+                "-static",
+                "-luser32",
+                "-lgdi32",
+                "-lole32",
+                "-loleaut32",
+                "-loleacc",
+                "-luuid",
+            ]);
         } else {
-            command.args(["viewport", "-lXRes", "-lX11"]);
+            command.args(["viewport", "-lXRes", "-lX11", "-lXext"]);
+            if env::var("HOST").ok() == env::var("TARGET").ok() {
+                let result = std::process::Command::new("pkg-config")
+                    .args(["--cflags", "--libs", "atspi-2", "gobject-2.0"])
+                    .output()
+                    .expect("pkg-config");
+                assert!(
+                    result.status.success(),
+                    "Install the AT-SPI development package"
+                );
+                command.args(String::from_utf8(result.stdout).unwrap().split_whitespace());
+            } else {
+                command.args(["-latspi", "-lgobject-2.0", "-lglib-2.0"]);
+            }
         }
     }
     let status = command.status().expect("start viewport compiler");

@@ -129,9 +129,20 @@ impl Panel {
             self.icon_labels = labels.clone();
             if !labels.is_empty() {
                 let wanted = labels.clone();
-                let task = cx
-                    .background_executor()
-                    .spawn(async move { crate::extensions::load(wanted) });
+                #[cfg(not(target_os = "macos"))]
+                let profile = self.desktop.as_ref().map(|v| v.root.clone());
+                let task = cx.background_executor().spawn(async move {
+                    #[cfg(target_os = "macos")]
+                    {
+                        crate::extensions::load(wanted)
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        profile
+                            .map(|p| crate::extensions::load_desktop(&p, wanted))
+                            .unwrap_or_default()
+                    }
+                });
                 cx.spawn(async move |this, cx| {
                     let icons = task.await;
                     let _ = this.update(cx, |p, cx| {
@@ -154,19 +165,30 @@ impl Panel {
             return;
         }
         let windows = list(&self.data["windows"]);
+        #[cfg(not(target_os = "macos"))]
+        if let Some(view) = &mut self.desktop {
+            let caption = name(&self.browser["caption"]);
+            if view.bound == 0
+                && !view.private
+                && let Some((id, key)) = binding(windows, caption)
+            {
+                view.bound = id;
+                view.local = false;
+                self.win = id;
+                self.send(json!({"op":"frameBound","key":key}));
+                return;
+            }
+            self.win = windows
+                .iter()
+                .find(|w| w["type"] == "normal" && w["id"] == view.bound)
+                .map(|_| view.bound)
+                .unwrap_or(0);
+            return;
+        }
         if self.win != 0 && windows.iter().any(|w| w["id"] == self.win) {
             return;
         }
         self.win = 0;
-        #[cfg(not(target_os = "macos"))]
-        if let Some(w) = windows
-            .iter()
-            .filter(|v| v["type"] == "normal")
-            .min_by_key(|w| num(&w["id"]))
-        {
-            self.win = num(&w["id"]);
-            return;
-        }
         let candidates: Vec<_> = windows
             .iter()
             .filter(|w| {
@@ -353,4 +375,39 @@ pub fn open(id: u32, cx: &mut App) -> gpui::Task<anyhow::Result<WindowHandle<Pan
             ..Default::default()
         })
     })
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn binding<'a>(windows: &'a [Value], caption: &str) -> Option<(u64, &'a str)> {
+    let mut matches = windows.iter().filter_map(|w| {
+        let key = w["frame"].as_str()?;
+        let id = w["id"].as_u64()?;
+        (id != 0
+            && w["type"] == "normal"
+            && w["incognito"] != true
+            && key.len() == 48
+            && key.bytes().all(|c| c.is_ascii_hexdigit())
+            && caption.contains(&format!("Cove-{key}")))
+        .then_some((id, key))
+    });
+    let matched = matches.next()?;
+    matches.next().is_none().then_some(matched)
+}
+#[cfg(test)]
+#[test]
+fn desktop_handles_are_paired_by_one_time_identity() {
+    let a = "a".repeat(48);
+    let b = "b".repeat(48);
+    let mut windows = vec![
+        json!({"id":13,"type":"normal","frame":a}),
+        json!({"id":2,"type":"normal","frame":b}),
+    ];
+    assert_eq!(
+        binding(&windows, &format!("Cove-{a} - Chromium")),
+        Some((13, a.as_str()))
+    );
+    assert_eq!(binding(&windows, "Cove - Chromium"), None);
+    assert_eq!(binding(&windows, &format!("Cove-{a} Cove-{b}")), None);
+    windows[0]["incognito"] = json!(true);
+    assert_eq!(binding(&windows, &format!("Cove-{a}")), None);
 }

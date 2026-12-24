@@ -292,6 +292,23 @@ pub fn serve(root: std::path::PathBuf, mut panel: PanelStream) -> Result<(), Box
         };
         let Some((native, mut m)) = item else { break };
         let op = m["op"].as_str().unwrap_or_default().to_owned();
+        #[cfg(not(target_os = "macos"))]
+        if native && op == "frameBound" {
+            if desk.windows.iter().any(|w| {
+                w["type"] == "normal"
+                    && w["id"] == m["win"]
+                    && w["frame"].is_string()
+                    && w["frame"] == m["key"]
+            }) {
+                wire::send(
+                    &mut out,
+                    &json!({"event":"browser","value":{
+                        "op":"frameBound","win":m["win"],"key":m["key"]
+                    }}),
+                )?;
+            }
+            continue;
+        }
         if native && matches!(op.as_str(), "updatesToggle" | "checkUpdate") {
             next = Instant::now();
         }

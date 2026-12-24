@@ -27,22 +27,42 @@ const ORIGIN: &str = "chrome-extension://opjciplnnhjcihlmfbhacgfiaelhilck/";
 const SOCKET: &str = "COVE_DESKTOP_CHANNEL";
 const TOKEN: &str = "COVE_DESKTOP_SESSION";
 
-pub(crate) enum Event {
+enum Event {
     Loading(String),
-    Attached,
-    Closed,
+    Found {
+        helper: PathBuf,
+        browser: u32,
+        child: u64,
+    },
+    Surface(u32, Surface),
     Error(String),
     Message(Value),
 }
+pub(crate) enum Surface {
+    Attached,
+    Frame(Value),
+    Closed,
+    Error(String),
+    Local,
+}
+pub(crate) enum Change {
+    Layout([i32; 5]),
+    Action(String, usize, String),
+}
 pub(crate) struct View {
     pub focus: gpui::FocusHandle,
-    pub geometry: Sender<[i32; 5]>,
+    pub geometry: Sender<Change>,
     pub previous: [i32; 5],
     pub attached: bool,
     pub status: Option<String>,
     pub failed: bool,
     pub check: Option<(PathBuf, Option<String>)>,
     pub step: u8,
+    pub root: PathBuf,
+    pub bound: u64,
+    pub local: bool,
+    pub private: bool,
+    pub inset: Option<i64>,
 }
 fn random_id() -> Result<String> {
     let mut bytes = [0; 32];
@@ -134,7 +154,16 @@ fn install_host(data: &Path, exe: &Path) -> Result<PathBuf> {
         ("manifest.json", include_str!("../sidebar/manifest.json")),
         ("tracking.json", include_str!("../sidebar/tracking.json")),
         ("gestures.js", include_str!("../sidebar/gestures.js")),
-        ("worker.js", include_str!("../sidebar/worker.js")),
+        (
+            "worker.js",
+            concat!(
+                include_str!("../sidebar/worker.js"),
+                "\n",
+                include_str!("../desktop/windows.js")
+            ),
+        ),
+        ("window.js", include_str!("../desktop/window.js")),
+        ("window.html", include_str!("../desktop/window.html")),
     ] {
         profile::atomic(&extension.join(file), content.as_bytes())?
     }
@@ -176,8 +205,6 @@ struct Launch {
     links: Vec<String>,
     events: Sender<Event>,
     commands: Receiver<Value>,
-    geometry: Receiver<[i32; 5]>,
-    window: u64,
 }
 impl Launch {
     fn run(self) -> Result<()> {
@@ -217,13 +244,18 @@ impl Launch {
             .arg(format!("--user-data-dir={}", self.data.display()))
             .arg(format!("--load-extension={}", extension.display()))
             .args(BROWSER_FLAGS)
-            .arg("--start-fullscreen")
+            .arg("--force-renderer-accessibility")
+            .arg("--lang=en-US")
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         #[cfg(target_os = "linux")]
         {
             browser
                 .arg("--ozone-platform=x11")
+                .arg("--window-position=-32000,-32000")
+                .env("ACCESSIBILITY_ENABLED", "1")
+                .env("NO_AT_BRIDGE", "0")
+                .env("GNOME_ACCESSIBILITY", "1")
                 .env_remove("CHROME_WRAPPER")
                 .env_remove("CHROME_DEVEL_SANDBOX");
             for (name, _) in env::vars_os() {
@@ -237,64 +269,147 @@ impl Launch {
         } else {
             browser.args(self.links);
         }
-        let mut chrome = browser.spawn().context("Chromium could not be started")?;
-        let mut command = Command::new(helper);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
+            browser.show_window(7);
         }
+        let mut chrome = browser.spawn().context("Chromium could not be started")?;
         let result = (|| -> Result<()> {
-            let mut viewport = command
-                .arg(self.window.to_string())
+            let mut watcher = process(&helper)
+                .arg("watch")
                 .arg(chrome.id().to_string())
-                .stdin(Stdio::piped())
+                .stdin(Stdio::null())
                 .stdout(Stdio::piped())
-                .spawn()
-                .context("Opening the native viewport")?;
-            let mut input = viewport.stdin.take().unwrap();
-            let geometry = self.geometry;
-            thread::spawn(move || {
-                while let Ok([x, y, w, h, v]) = geometry.recv_blocking() {
-                    if writeln!(input, "{x} {y} {w} {h} {v}").is_err() {
-                        break;
-                    }
+                .spawn()?;
+            let pipe = watcher.stdout.take().unwrap();
+            let mut count = 0;
+            for line in BufReader::new(pipe).lines() {
+                let child = line?.trim().parse::<u64>()?;
+                ensure!(child != 0, "Invalid browser frame");
+                if events
+                    .send_blocking(Event::Found {
+                        child,
+                        browser: chrome.id(),
+                        helper: helper.clone(),
+                    })
+                    .is_err()
+                {
+                    break;
                 }
-            });
-            let output = viewport.stdout.take().unwrap();
-            let (answer, response) = std::sync::mpsc::sync_channel(1);
-            thread::spawn(move || {
-                let mut line = String::new();
-                let _ = BufReader::new(output).read_line(&mut line);
-                let _ = answer.send(line);
-            });
-            let line = response
-                .recv_timeout(Duration::from_secs(25))
-                .unwrap_or_else(|_| "The native window did not respond.".into());
-            if line.trim() != "ready" {
-                let _ = viewport.kill();
-                let _ = viewport.wait();
-                #[cfg(target_os = "linux")]
-                if chrome.try_wait()?.is_some() {
-                    anyhow::bail!(
-                        "Chromium exited before opening its window. Check display libraries and sandbox support. See the Ubuntu setup in the desktop guide."
-                    );
-                }
-                anyhow::bail!("Could not embed the browser. {}", line.trim());
+                count += 1;
             }
-            let _ = events.send_blocking(Event::Attached);
-            ensure!(viewport.wait()?.success(), "Lost the Chromium viewport");
+            ensure!(watcher.wait()?.success(), "Lost the native window observer");
+            ensure!(
+                count > 0,
+                "Chromium could not open a window. Check display and sandbox support."
+            );
             Ok(())
         })();
         if result.is_err() {
             let _ = chrome.kill();
         }
-        if result.is_ok() {
-            let _ = events.try_send(Event::Closed);
-        }
         let _ = chrome.wait();
         result
     }
+}
+
+fn process(helper: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(helper);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+struct Embed {
+    id: u32,
+    parent: u64,
+    browser: u32,
+    child: u64,
+    helper: PathBuf,
+    events: Sender<Event>,
+    changes: Receiver<Change>,
+}
+impl Embed {
+    fn run(self) -> Result<()> {
+        let mut viewport = process(&self.helper)
+            .arg(self.parent.to_string())
+            .arg(self.browser.to_string())
+            .arg(self.child.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = viewport.stdin.take().unwrap();
+        thread::spawn(move || {
+            while let Ok(change) = self.changes.recv_blocking() {
+                let result = match change {
+                    Change::Layout([x, y, w, h, v]) => writeln!(input, "{x} {y} {w} {h} {v}"),
+                    Change::Action(op, index, text) => {
+                        writeln!(input, "@{op} {index} {}", hex::encode(text))
+                    }
+                };
+                if result.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut output = BufReader::new(viewport.stdout.take().unwrap());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if output.by_ref().take(1024 * 1024).read_line(&mut line)? == 0 {
+                break;
+            }
+            ensure!(line.ends_with('\n'), "Invalid native response");
+            let status = if line.trim() == "ready" {
+                Surface::Attached
+            } else if line.starts_with("error ") {
+                anyhow::bail!("Could not embed the browser. {}", line.trim())
+            } else {
+                Surface::Frame(serde_json::from_str(&line)?)
+            };
+            if self
+                .events
+                .send_blocking(Event::Surface(self.id, status))
+                .is_err()
+            {
+                break;
+            }
+        }
+        ensure!(viewport.wait()?.success(), "Lost the browser viewport");
+        Ok(())
+    }
+}
+type Work = (gpui::WindowHandle<Panel>, Receiver<Change>);
+async fn open_surface(
+    cx: &mut gpui::AsyncApp,
+    id: u32,
+    root: PathBuf,
+    check: Option<(PathBuf, Option<String>)>,
+) -> Result<Work> {
+    let (geometry, positions) = async_channel::unbounded();
+    let mut bounds = cx.update(|cx| Bounds::centered(None, size(px(1180.), px(780.)), cx));
+    let offset = px((id.saturating_sub(1) % 5) as f32 * 18.);
+    bounds.origin.x += offset;
+    bounds.origin.y += offset;
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(580.), px(470.))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                window.set_window_title("Cove Lab");
+                cx.new(|cx| Panel::desktop(window, cx, id, geometry, root, check))
+            },
+        )
+        .await?;
+    crate::WINDOWS.with_borrow_mut(|wins| wins.insert(id, handle));
+    Ok((handle, positions))
 }
 fn handle(w: &gpui::Window) -> Result<u64> {
     match HasWindowHandle::window_handle(w)
@@ -359,79 +474,113 @@ pub fn main() -> Result<()> {
                 let _ = t.set(tx);
             });
             let (events, rx) = async_channel::bounded(64);
-            let watchdog = events.clone();
-            let (geometry, positions) = async_channel::unbounded();
-            let bounds = Bounds::centered(None, size(px(1180.), px(780.)), cx);
-            let task = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(580.), px(470.))),
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    window.set_window_title("Cove Lab");
-                    cx.new(|cx| Panel::desktop(window, cx, geometry, check))
-                },
-            );
             cx.spawn(async move |cx| {
-                let window = match task.await {
-                    Ok(w) => w,
-                    Err(e) => {
-                        eprintln!("Could not open GPUI window: {e}");
-                        cx.update(|app| app.quit());
-                        return;
-                    }
+                let mut next = 1;
+                let root = data.clone();
+                let Ok(first) = open_surface(cx, 1, root.clone(), check).await else {
+                    cx.update(|a| a.quit());
+                    return;
                 };
-                let id = window
-                    .update(cx, |_, w, _| handle(w))
-                    .ok()
-                    .and_then(Result::ok);
-                crate::WINDOWS.with_borrow_mut(|wins| wins.insert(1, window));
-                if let Some(id) = id {
-                    thread::spawn(move || {
-                        let notify = events.clone();
-                        let launch = Launch {
-                            base,
-                            data,
-                            links,
-                            events,
-                            commands,
-                            geometry: positions,
-                            window: id,
-                        };
-                        let status = match launch.run() {
-                            Ok(()) => Event::Closed,
-                            Err(e) => Event::Error(format!("{e:#}")),
-                        };
-                        let _ = notify.send_blocking(status);
-                    });
-                } else {
-                    let _ = watchdog.try_send(Event::Error(
-                        "No supported native window. Linux requires X11 or XWayland.".into(),
-                    ));
-                }
+                let mut vacant = Some(first);
+                let notify = events.clone();
+                thread::spawn(move || {
+                    let launch = Launch {
+                        base,
+                        data,
+                        links,
+                        events: notify.clone(),
+                        commands,
+                    };
+                    if let Err(e) = launch.run() {
+                        let _ = notify.send_blocking(Event::Error(format!("{e:#}")));
+                    }
+                });
+                let mut native = std::collections::HashMap::<u32, u64>::new();
                 while let Ok(event) = rx.recv().await {
                     match event {
                         Event::Message(m) => cx.update(|app| crate::deliver(m, app)),
-                        other => {
-                            let attached = matches!(other, Event::Attached);
-                            if window
-                                .update(cx, |panel, window, cx| {
-                                    panel.desktop_event(other, window, cx)
-                                })
-                                .is_err()
-                            {
-                                break;
+                        Event::Found {
+                            helper,
+                            browser,
+                            child,
+                        } => {
+                            if native.values().any(|v| *v == child) {
+                                continue;
                             }
-                            if attached {
-                                let handle = window;
+                            let task = if let Some(work) = vacant.take() {
+                                Ok(work)
+                            } else {
+                                open_surface(cx, next, root.clone(), None).await
+                            };
+                            let Ok((window, changes)) = task else {
+                                continue;
+                            };
+                            let id = next;
+                            next += 1;
+                            let Ok(Ok(parent)) = window.update(cx, |_, w, _| handle(w)) else {
+                                continue;
+                            };
+                            native.insert(id, child);
+                            let tx = events.clone();
+                            thread::spawn(move || {
+                                let embed = Embed {
+                                    id,
+                                    parent,
+                                    browser,
+                                    child,
+                                    helper,
+                                    events: tx.clone(),
+                                    changes,
+                                };
+                                let status = match embed.run() {
+                                    Ok(()) => Surface::Closed,
+                                    Err(e) => Surface::Error(format!("{e:#}")),
+                                };
+                                let _ = tx.send_blocking(Event::Surface(id, status));
+                            });
+                        }
+                        Event::Surface(id, change) => {
+                            let closing = matches!(change, Surface::Closed);
+                            if matches!(change, Surface::Attached) {
+                                let tx = events.clone();
                                 cx.spawn(async move |cx| {
                                     cx.background_executor()
-                                        .timer(Duration::from_secs(20))
+                                        .timer(Duration::from_millis(1800))
                                         .await;
-                                    let _ = handle.update(cx, |p, w, cx| p.desktop_timeout(w, cx));
+                                    let _ = tx.send(Event::Surface(id, Surface::Local)).await;
                                 })
                                 .detach();
+                            }
+                            if let Some(window) =
+                                crate::WINDOWS.with_borrow(|w| w.get(&id).copied())
+                            {
+                                let _ = window
+                                    .update(cx, |panel, w, cx| panel.desktop_event(change, w, cx));
+                            }
+                            if closing {
+                                native.remove(&id);
+                                crate::WINDOWS.with_borrow_mut(|w| w.remove(&id));
+                                crate::take_menu_action(id);
+                                crate::take_panel_damage(id);
+                                crate::MODES.with_borrow_mut(|m| m.remove(&id));
+                            }
+                        }
+                        other => {
+                            let (s, failure) = match other {
+                                Event::Loading(s) => (s, false),
+                                Event::Error(s) => (s, true),
+                                _ => unreachable!(),
+                            };
+                            let handles: Vec<_> =
+                                crate::WINDOWS.with_borrow(|w| w.values().copied().collect());
+                            for h in handles {
+                                let _ = h.update(cx, |p, w, cx| {
+                                    if failure {
+                                        p.desktop_event(Surface::Error(s.clone()), w, cx);
+                                    } else {
+                                        p.desktop_loading(s.clone(), cx);
+                                    }
+                                });
                             }
                         }
                     }

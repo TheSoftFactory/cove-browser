@@ -1,0 +1,488 @@
+// Included by viewport.cpp. All HWNDs belong to one launch of this profile.
+uint64_t now_ms() { return GetTickCount64(); }
+
+DWORD owner(HWND window) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    return pid;
+}
+
+DWORD launcher(DWORD browser) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD ours = 0, theirs = 0;
+    for (BOOL ok = Process32FirstW(snapshot, &entry); ok; ok = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == GetCurrentProcessId()) ours = entry.th32ParentProcessID;
+        else if (entry.th32ProcessID == browser) theirs = entry.th32ParentProcessID;
+    }
+    CloseHandle(snapshot);
+    return ours == theirs ? ours : 0;
+}
+
+bool browser_window(HWND window, DWORD browser) {
+    if (!window || owner(window) != browser || GetWindow(window, GW_OWNER) ||
+        (GetWindowLongW(window, GWL_STYLE) & WS_CHILD) ||
+        (GetWindowLongW(window, GWL_EXSTYLE) &
+         (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST))) return false;
+    wchar_t name[64]{};
+    // A browser or popup has a normal system menu. This excludes tooltips,
+    // extension bubbles, menus and always-on-top picture-in-picture windows.
+    return (GetWindowLongW(window, GWL_STYLE) & WS_SYSMENU) &&
+           GetClassNameW(window, name, 64) && !wcscmp(name, L"Chrome_WidgetWin_1");
+}
+
+bool crop(HWND window, const RECT &bounds) {
+    HRGN region = CreateRectRgnIndirect(&bounds);
+    if (!region) return false;
+    if (SetWindowRgn(window, region, TRUE)) return true; // Windows owns the region.
+    DeleteObject(region);
+    return false;
+}
+
+void pump() {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+struct Windows {
+    DWORD pid;
+    std::vector<HWND> reported;
+    static inline Windows *observer = nullptr;
+
+    void inspect(HWND window, bool creating) {
+        if (!browser_window(window, pid)) return;
+        if (creating) {
+            // Suppress the first paint without removing the WS_VISIBLE bit
+            // that Chromium uses to lay out the renderer and its frame.
+            crop(window, {});
+            return;
+        }
+        if (!IsWindowVisible(window) ||
+            std::find(reported.begin(), reported.end(), window) != reported.end()) return;
+        if (!crop(window, {})) return;
+        reported.push_back(window);
+        found(reinterpret_cast<uintptr_t>(window));
+    }
+
+    static void CALLBACK event(HWINEVENTHOOK, DWORD kind, HWND window, LONG object,
+                               LONG id, DWORD, DWORD) {
+        if (!observer || !window || object != OBJID_WINDOW || id != CHILDID_SELF) return;
+        if (kind == EVENT_OBJECT_DESTROY) {
+            auto &v = observer->reported;
+            v.erase(std::remove(v.begin(), v.end(), window), v.end());
+        } else {
+            observer->inspect(window, kind == EVENT_OBJECT_CREATE);
+        }
+    }
+
+    static BOOL CALLBACK candidate(HWND window, LPARAM param) {
+        reinterpret_cast<Windows *>(param)->inspect(window, false);
+        return TRUE;
+    }
+};
+
+int watch(uint32_t browser) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, browser);
+    if (!process) return 1;
+    HANDLE shell = OpenProcess(SYNCHRONIZE, FALSE, launcher(browser));
+    if (!shell) {
+        CloseHandle(process);
+        return 1;
+    }
+    HANDLE handles[]{process, shell};
+    Windows windows{browser, {}};
+    Windows::observer = &windows;
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, nullptr,
+                                         Windows::event, browser, 0, WINEVENT_OUTOFCONTEXT);
+    uint64_t next_scan = 0;
+    while (WaitForMultipleObjects(2, handles, FALSE, 0) == WAIT_TIMEOUT) {
+        pump();
+        if (now_ms() >= next_scan) {
+            EnumWindows(Windows::candidate, reinterpret_cast<LPARAM>(&windows));
+            next_scan = now_ms() + (hook ? 500 : 20);
+        }
+        MsgWaitForMultipleObjects(2, handles, FALSE, hook ? 500 : 20, QS_ALLINPUT);
+    }
+    if (hook) UnhookWinEvent(hook);
+    Windows::observer = nullptr;
+    CloseHandle(shell);
+    CloseHandle(process);
+    return 0;
+}
+
+std::string utf8(const wchar_t *text, int size) {
+    if (!text || size <= 0 || size > 32768) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text, size, nullptr, 0, nullptr, nullptr);
+    std::string result(n, '\0');
+    if (n) WideCharToMultiByte(CP_UTF8, 0, text, size, result.data(), n, nullptr, nullptr);
+    return result;
+}
+
+VARIANT child_id(LONG id = CHILDID_SELF) {
+    VARIANT v{};
+    v.vt = VT_I4;
+    v.lVal = id;
+    return v;
+}
+
+struct Accessible {
+    IAccessible *node = nullptr;
+    Accessible() = default;
+    Accessible(const Accessible &other) : node(other.node) { if (node) node->AddRef(); }
+    Accessible &operator=(const Accessible &other) {
+        if (other.node) other.node->AddRef();
+        if (node) node->Release();
+        node = other.node;
+        return *this;
+    }
+    ~Accessible() { if (node) node->Release(); }
+
+    LONG attribute(bool state) const {
+        VARIANT value{};
+        if (state) node->get_accState(child_id(), &value);
+        else node->get_accRole(child_id(), &value);
+        LONG result = value.vt == VT_I4 ? value.lVal : 0;
+        VariantClear(&value);
+        return result;
+    }
+
+    std::string label(bool value = false) const {
+        BSTR text = nullptr;
+        if (value) node->get_accValue(child_id(), &text);
+        else node->get_accName(child_id(), &text);
+        std::string result = utf8(text, SysStringLen(text));
+        SysFreeString(text);
+        return result;
+    }
+
+    void invoke() const {
+        if (node && !(attribute(true) & STATE_SYSTEM_UNAVAILABLE))
+            node->accDoDefaultAction(child_id());
+    }
+};
+
+// Only descend through frame containers. In particular, never enter a web
+// view (CLIENT), document, menu, flyout, dialog, or autocomplete list.
+struct Controls {
+    Frame frame;
+    Accessible address, site, extensions;
+    std::vector<Accessible> actions, tabs;
+    int budget = 220;
+    bool saw_tabs = false;
+
+    void scan(const Accessible &item, int depth, bool toolbar, bool tab_list) {
+        LONG count = 0;
+        if (depth > 13 || FAILED(item.node->get_accChildCount(&count))) return;
+        std::vector<Accessible> buttons;
+        for (LONG i = 1; i <= count && (tab_list ? i <= 1024 : --budget >= 0); ++i) {
+            IDispatch *dispatch = nullptr;
+            if (FAILED(item.node->get_accChild(child_id(i), &dispatch)) || !dispatch) continue;
+            Accessible next;
+            dispatch->QueryInterface(IID_IAccessible, reinterpret_cast<void **>(&next.node));
+            dispatch->Release();
+            if (!next.node) continue;
+            LONG role = next.attribute(false);
+            if (tab_list && role == ROLE_SYSTEM_PAGETAB && tabs.size() < 1000) {
+                tabs.push_back(next);
+                frame.tabs.emplace_back(next.label(), (next.attribute(true) & STATE_SYSTEM_SELECTED) != 0);
+            } else if (role == ROLE_SYSTEM_PAGETABLIST && !saw_tabs && !toolbar) {
+                saw_tabs = true;
+                scan(next, depth + 1, false, true);
+            } else if (role == ROLE_SYSTEM_TOOLBAR && !tab_list && !address.node) {
+                scan(next, depth + 1, true, false);
+            } else if (role == ROLE_SYSTEM_GROUPING || role == ROLE_SYSTEM_PANE ||
+                       role == ROLE_SYSTEM_APPLICATION) {
+                scan(next, depth + 1, toolbar, tab_list);
+            } else if (toolbar && !address.node &&
+                       (role == ROLE_SYSTEM_COMBOBOX || role == ROLE_SYSTEM_TEXT)) {
+                if (next.label().find("Address and search bar") != 0) continue;
+                address = next;
+                frame.url = address.label(true);
+                if (!buttons.empty()) site = buttons.front();
+            } else if (toolbar && (role == ROLE_SYSTEM_PUSHBUTTON ||
+                       role == ROLE_SYSTEM_BUTTONMENU || role == ROLE_SYSTEM_BUTTONDROPDOWN)) {
+                std::string name = next.label();
+                if (name == "Incognito" || name.find("Incognito (") == 0) frame.private_mode = true;
+                if (name.find("View site information") == 0) site = next;
+                if (name == "Extensions" || name.find("Extensions,") == 0 ||
+                    name.find("Extensions\n") == 0) {
+                    extensions = next;
+                    actions = buttons;
+                }
+                buttons.push_back(next);
+            }
+        }
+    }
+
+    explicit Controls(HWND window) {
+        wchar_t title[2048]{};
+        int size = GetWindowTextW(window, title, 2048);
+        frame.caption = utf8(title, size);
+        Accessible root;
+        if (SUCCEEDED(AccessibleObjectFromWindow(window, OBJID_CLIENT, IID_IAccessible,
+                                                reinterpret_cast<void **>(&root.node))) && root.node)
+            scan(root, 0, false, false);
+        frame.site = site.node != nullptr;
+        frame.extensions = extensions.node != nullptr;
+        frame.menu = address.node != nullptr;
+        for (auto &button : actions) frame.actions.push_back(button.label());
+    }
+};
+
+struct Viewport {
+    HWND parent = nullptr, child = nullptr, clip = nullptr;
+    DWORD shell = 0, browser = 0;
+    HANDLE process = nullptr;
+    bool initialized = false, visible = false, private_mode = false, location = false;
+    HWINEVENTHOOK changes = nullptr;
+
+    ~Viewport() {
+        if (changes) UnhookWinEvent(changes);
+        if (clip && IsWindow(clip)) DestroyWindow(clip);
+        if (process) CloseHandle(process);
+        if (initialized) CoUninitialize();
+    }
+
+    const char *open(uintptr_t window, uint32_t pid) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        parent = reinterpret_cast<HWND>(window);
+        shell = owner(parent);
+        browser = pid;
+        process = OpenProcess(SYNCHRONIZE, FALSE, browser);
+        if (!process || !shell || launcher(browser) != shell)
+            return "window or process ownership mismatch";
+        initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        return initialized ? nullptr : "could not initialize frame accessibility";
+    }
+
+    bool alive() const {
+        return WaitForSingleObject(process, 0) == WAIT_TIMEOUT && owner(parent) == shell &&
+               (!child || owner(child) == browser);
+    }
+
+    bool select_window(uintptr_t handle) {
+        HWND window = reinterpret_cast<HWND>(handle);
+        if (child || !alive() || !browser_window(window, browser)) return false;
+        child = window;
+        return true;
+    }
+
+    bool embedded() const {
+        return child && clip && alive() && GetParent(clip) == parent &&
+               GetParent(child) == clip && IsChild(parent, child);
+    }
+
+    int receive(char *data, DWORD capacity, bool ready) const {
+        HANDLE pipe = GetStdHandle(STD_INPUT_HANDLE);
+        for (int i = 0; i < (ready ? 5 : 1); ++i) {
+            pump();
+            DWORD size = 0;
+            if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &size, nullptr)) return -1;
+            if (size) {
+                DWORD received = 0;
+                if (!ReadFile(pipe, data, capacity, &received, nullptr) || !received) return -1;
+                return static_cast<int>(received);
+            }
+            if (MsgWaitForMultipleObjects(1, &process, FALSE, 16, QS_ALLINPUT) != WAIT_TIMEOUT)
+                break;
+        }
+        return 0;
+    }
+
+    // Wake the layout loop immediately when Chromium changes geometry, even
+    // when the parent is stationary (e.g. F11 or returning from a video).
+    static void CALLBACK changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {}
+
+    bool attach() {
+        if (!alive() || !browser_window(child, browser) || !crop(child, {})) return false;
+        // A second child is the clipping boundary. Chromium can reset its own
+        // window region on a frame change, but cannot reset this one.
+        WNDCLASSW wc{};
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"CoveDocument";
+        wc.lpfnWndProc = DefWindowProcW;
+        if (!RegisterClassW(&wc)) return false;
+        clip = CreateWindowExW(0, wc.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN |
+                               WS_CLIPSIBLINGS, 0, 0, 1, 1, parent, nullptr, wc.hInstance, nullptr);
+        if (!clip || !crop(clip, {})) return false;
+        const bool minimized = IsIconic(child);
+        LONG style = GetWindowLongW(child, GWL_STYLE);
+        style &= ~(WS_POPUP | WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
+        style |= WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+        LONG extended = GetWindowLongW(child, GWL_EXSTYLE);
+        extended &= ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
+        SetLastError(0);
+        if (!SetWindowLongW(child, GWL_STYLE, style) && GetLastError()) return false;
+        SetLastError(0);
+        if (!SetWindowLongW(child, GWL_EXSTYLE, extended) && GetLastError()) return false;
+        SetParent(child, clip);
+        if (!embedded()) return false;
+        if (minimized) ShowWindow(child, SW_SHOWNOACTIVATE);
+        if (!SetWindowRgn(child, nullptr, TRUE)) return false;
+        ShowWindow(clip, SW_SHOWNA);
+        changes = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
+                                  nullptr, changed, browser, GetWindowThreadProcessId(child, nullptr),
+                                  WINEVENT_OUTOFCONTEXT);
+        return embedded();
+    }
+
+    void focus(HWND target) const {
+        if (GetForegroundWindow() != parent) return;
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+        DWORD from = GetCurrentThreadId(), to = GetWindowThreadProcessId(target, nullptr);
+        if (to && AttachThreadInput(from, to, TRUE)) {
+            if (GetForegroundWindow() == parent) SetFocus(target);
+            AttachThreadInput(from, to, FALSE);
+        }
+    }
+
+    // Chromium keeps a browser-owned HWND over the live WebContents. Its
+    // physical bounds follow DPI, bookmark bars, popups and fullscreen changes.
+    // Never inspect its accessible object or descend into the document.
+    int document_top() const {
+        RECT outer{};
+        if (!GetWindowRect(child, &outer)) return -1;
+        HWND renderer = nullptr;
+        int top = -1;
+        int64_t area = 0;
+        while ((renderer = FindWindowExW(child, renderer, L"Chrome_RenderWidgetHostHWND", nullptr))) {
+            RECT page{}, within{};
+            if (owner(renderer) != browser || !(GetWindowLongW(renderer, GWL_STYLE) & WS_VISIBLE) ||
+                !GetWindowRect(renderer, &page) || !IntersectRect(&within, &page, &outer)) continue;
+            const auto pixels = int64_t(within.right - within.left) * (within.bottom - within.top);
+            if (pixels > area && within.bottom > (outer.top + outer.bottom) / 2) {
+                area = pixels;
+                top = within.top - outer.top;
+            }
+        }
+        return top;
+    }
+
+    Frame read_frame() {
+        if (!embedded()) return {};
+        Controls controls(child);
+        private_mode |= controls.frame.private_mode;
+        controls.frame.private_mode = private_mode;
+        const bool focused = controls.address.node &&
+                             (controls.address.attribute(true) & STATE_SYSTEM_FOCUSED);
+        if (focused && !location && visible && GetForegroundWindow() == parent) {
+            focus(parent);
+            controls.frame.location_focus = true;
+        }
+        location = focused;
+        controls.frame.inset = document_top();
+        return std::move(controls.frame);
+    }
+
+    static bool matches(HWND window, HWND container, int x, int y, int width, int height) {
+        RECT rect{};
+        if (!GetWindowRect(window, &rect)) return false;
+        POINT origin{rect.left, rect.top};
+        return ScreenToClient(container, &origin) && origin.x == x && origin.y == y &&
+               rect.right - rect.left == width && rect.bottom - rect.top == height &&
+               (GetWindowLongW(window, GWL_STYLE) & WS_VISIBLE);
+    }
+
+    bool layout(const Bounds &b, bool first) {
+        if (!embedded()) return false;
+        int top = document_top();
+        if (!b.visible && visible) focus(parent);
+        // A zero-area region conceals the browser while leaving it mapped for
+        // address, title and geometry updates even when GPUI has a panel open.
+        int offset = std::max(top, 0);
+        if (first || !matches(clip, parent, b.x, b.y, b.width, b.height) ||
+            !matches(child, clip, 0, -offset, b.width, b.height + offset)) {
+            if (!crop(clip, {})) return false;
+            UINT flags = SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW;
+            if (!SetWindowPos(clip, HWND_TOP, b.x, b.y, b.width, b.height, flags)) return false;
+            if (first) flags |= SWP_FRAMECHANGED;
+            if (!SetWindowPos(child, HWND_TOP, 0, -offset, b.width, b.height + offset, flags))
+                return false;
+            if (!embedded()) return false;
+            if (!matches(clip, parent, b.x, b.y, b.width, b.height) ||
+                !matches(child, clip, 0, -offset, b.width, b.height + offset) ||
+                document_top() != top) return true;
+        }
+        RECT desired{}, current{};
+        bool show = b.visible && top >= 0;
+        if (show) desired = {0, 0, b.width, b.height};
+        if (GetWindowRgnBox(clip, &current) == ERROR || !EqualRect(&current, &desired)) {
+            if (!crop(clip, desired)) return false;
+        }
+        if (show && !visible) focus(child);
+        visible = show;
+        return true;
+    }
+
+    // Chromium routes WM_COMMAND to BrowserView::ExecuteWindowsCommand.
+    // IDs are from chrome/app/chrome_command_ids.h in the pinned engine.
+    // Accept only local, fixed commands directed at this exact browser.
+    bool command(WORD id) const {
+        return embedded() && IsWindowEnabled(child) &&
+               SendMessageTimeoutW(child, WM_COMMAND, MAKEWPARAM(id, 0), 0,
+                                   SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, nullptr);
+    }
+
+    void visit(const Action &a) const {
+        if ((a.text.rfind("https://", 0) && a.text.rfind("http://", 0)) ||
+            a.text.size() > 32768 || a.text.find_first_of("\r\n\0", 0, 3) != std::string::npos) return;
+        const int length = static_cast<int>(a.text.size());
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length, nullptr, 0);
+        if (n <= 0 || GetForegroundWindow() != parent) return;
+        focus(child);
+        if ((a.op == "visitNew" && !command(34014)) || !command(39001)) return;
+        Controls controls(child);
+        auto &field = controls.address;
+        if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
+        BSTR value = SysAllocStringLen(nullptr, n);
+        if (!value) return;
+        bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
+                                           value, n) == n &&
+                       SUCCEEDED(field.node->put_accValue(child_id(), value));
+        SysFreeString(value);
+        // Only submit to the exact focused omnibox that accepted the value.
+        // No desktop input events or clipboard changes are needed.
+        if (!changed || field.label(true) != a.text ||
+            !(field.attribute(true) & STATE_SYSTEM_FOCUSED) || !embedded() ||
+            GetForegroundWindow() != parent) return;
+        LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
+        if (SendMessageTimeoutW(child, WM_KEYDOWN, VK_RETURN, scan | 1,
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, nullptr) && embedded())
+            PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
+    }
+
+    void perform(const Action &a) const {
+        if (!embedded() || !IsWindowEnabled(child)) return;
+        if (a.op == "new") command(34014);
+        else if (a.op == "close") command(34015);
+        else if (a.op == "window") command(34000);
+        else if (a.op == "private") command(34001);
+        else if (a.op == "back") command(33000);
+        else if (a.op == "forward") command(33001);
+        else if (a.op == "reload") command(33002);
+        else if (a.op == "menu") command(40021);
+        else if (a.op == "visit" || a.op == "visitNew") visit(a);
+        else {
+            Controls current(child);
+            if (!embedded()) return;
+            if (a.op == "site") current.site.invoke();
+            else if (a.op == "extensions") current.extensions.invoke();
+            else if (a.op == "pinned" || a.op == "activate") {
+                auto &items = a.op == "pinned" ? current.actions : current.tabs;
+                if (a.index < items.size() && items[a.index].label() == a.text)
+                    items[a.index].invoke();
+            }
+        }
+    }
+
+    void close_browser() const {
+        if (child && alive()) PostMessageW(child, WM_CLOSE, 0, 0);
+    }
+};

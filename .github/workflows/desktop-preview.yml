@@ -2,7 +2,7 @@ name: Chromium desktop
 on:
   workflow_dispatch:
   push:
-    branches: [main, port/desktop]
+    branches: [main, port/desktop, feature/desktop-windows]
     paths: ['lab/**', 'src/**', 'tools/publication.py', '.github/workflows/desktop-preview.yml']
 permissions:
   contents: read
@@ -47,7 +47,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxres-dev libxkbcommon-x11-dev libxkbcommon-dev libfontconfig-dev libxcb1-dev libx11-xcb-dev libasound2t64 libnss3 libatk-bridge2.0-0t64 libgbm1 mesa-vulkan-drivers libvulkan1 xvfb openbox
+          sudo apt-get install -y libx11-dev libxres-dev libxext-dev libatspi2.0-dev at-spi2-core dbus-x11 libxkbcommon-x11-dev libxkbcommon-dev libfontconfig-dev libxcb1-dev libx11-xcb-dev libasound2t64 libnss3 libatk-bridge2.0-0t64 libgbm1 mesa-vulkan-drivers libvulkan1 xvfb openbox
+      - run: node windows.test.mjs
       - run: cargo build --release --locked
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -79,7 +80,7 @@ jobs:
         if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Linux' }}
         run: |
           sh ubuntu-engine.sh
-          xvfb-run -a -s '-screen 0 1440x960x24 +extension X-Resource' sh -c 'openbox >/dev/null 2>&1 & python3 -B smoke.py ./Cove-Lab-Linux-x64'
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x960x24 +extension X-Resource' sh -c 'openbox >/dev/null 2>&1 & python3 -B smoke.py ./Cove-Lab-Linux-x64'
       - name: Windows packaged window, navigation and reopen
         if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Windows' }}
         run: python -B smoke.py ./Cove-Lab-Windows-x64.exe
