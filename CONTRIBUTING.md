@@ -1,49 +1,50 @@
-# Working on Cove
+# Contributing to Cove
 
-New browser development starts in [lab/](lab/README.md). Use a disposable profile. Run `make test-chromium` on Apple silicon with stable Rust, Node, Python 3 with psutil and the macOS developer tools. Install the pinned Python dependency in a virtual environment with `python3 -m pip install --only-binary=:all: --require-hashes -r lab/tests/benchmark/requirements-mac.txt`. For changes to the engine, controls or permission boundaries, run the applicable [packaged browser checks](lab/FEATURES.md) and [window fixtures](lab/VERIFICATION.md). Describe the test environment and any remaining gaps. Keep publishing keys and all real profile data outside the checkout.
+Cove is one Rust workspace for macOS, Windows and Linux. The [root manifest](Cargo.toml) sets the version for the browser and AppKit bridge. GPUI draws the browser controls. Chromium handles web content, permission prompts and the extension runtime.
 
-The [release checklist](lab/READINESS.md) separates the automated preview checks from device and service testing. A change to the Chromium integration must preserve the existing WebKit channel and profile.
+## Build and test
 
-## Maintaining WebKit and WebView2
-
-The folder containing Cargo.toml is the project root. Use stable Rust, the native dependencies listed in README.md, and a disposable profile. Node is optional for checking the source of the bundled controls. Shipping builds use no JavaScript build step.
+Use stable Rust, Node.js and Python 3. Run commands from the repository root. Use a disposable profile and keep real credentials, exports and signing material outside the checkout.
 
 ```sh
-node --test tools/controls.test.mjs
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo audit --deny warnings
+python3 -B tools/version.py
 cargo build --release --locked
+cargo test --release --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --release --locked -- -D warnings
+node tests/panel.mjs
+node desktop/windows.test.mjs
 ```
 
-On Unix, run a separate test instance with `COVE_PROFILE="$(mktemp -d)" cargo run --locked`. On Windows use a fresh directory in `$env:TEMP` as `$env:COVE_PROFILE`. Avoid real logins when testing a patch. The design map is at the end of README.md.
+- **Mac** requires Apple silicon, macOS 14 or later and Apple’s command line developer tools. Follow the [Mac build guide](docs/mac.md#build) to package the launcher with the verified Chromium framework. The standalone executable needs that bundle.
+- **Windows and Linux** use the [desktop build guide](desktop/README.md#build-and-test) for toolchains, the pinned engine and native window tests. The executable is `target/release/cove` or `target/release/cove.exe`.
+- **All local checks on Mac** run with `make test`. First activate a Python virtual environment and run `python3 -m pip install --only-binary=:all: --require-hashes -r tests/benchmark/requirements-mac.txt`. Packaged tests run separately.
 
-Install the optional audit command with `cargo install cargo-audit --version 0.23.0 --locked`. Keep the package-wide unsafe-code prohibition enabled.
+## Find the code
+
+| Area | Start here |
+| --- | --- |
+| Sidebar, address bar and commands | [GPUI controls](src/controls.rs), [layout](src/shell.rs), [toolbar](src/toolbar.rs) |
+| Tabs, Spaces and stored data | [Workspace](src/desk.rs), [model](src/model.rs), [profiles](src/profile.rs), [import](src/import.rs) |
+| Browser integration | [Startup flags](src/flags.rs), [extension](sidebar/worker.js), [native messages](src/wire.rs) |
+| macOS | [Launcher](src/mac.rs), [AppKit bridge](mac/main.mm), [packaging](package.sh) |
+| Windows and Linux | [Window host](src/desktop_host.rs), [viewport helper](desktop/viewport.cpp), [engine](src/desktop_engine.rs) |
+
+## Before opening a pull request
+
+1. Add a focused regression test. Keep privilege checks in Rust. Treat websites, extension messages, links and imports as untrusted input.
+2. For window changes, test a small window, a hidden sidebar, two Spaces, two windows, private browsing and full screen. Check pointer targeting, keyboard focus and extension actions before and after transitions.
+3. For data changes, check recovery, separate profiles and callback links. For sync changes, test a wrong key, a damaged file and a repeated merge using two empty directories.
+4. Give the OS, steps, expected result and actual result. Report vulnerabilities [privately](SECURITY.md#report-a-vulnerability). Use synthetic examples in screenshots.
+
+Keep the Rust unsafe-code restrictions enabled. Changes to native platform code, dependencies and engine versions need separate review. Contributions to Cove use the [MIT license](LICENSE). Preserve [Mac notices](THIRD-PARTY.txt) and [desktop notices](desktop/THIRD-PARTY.txt).
 
 ## Publication checks
 
-Review `tools/publication.py` and run `python3 tools/publication.py install` once per clone to enable the local checks. This installs a copy in Git’s private hooks directory. It preserves unrelated hooks. Reinstall after reviewing changes to the checker. Python 3 and Git are required.
+Review [the checker](tools/publication.py) and run `python3 -B tools/publication.py install` once per clone. Reinstall after reviewing changes to the checker. It checks staged files, paths, commit metadata and outgoing history. GitHub checks pushes, pull requests and published releases.
 
-The checks look for restricted terms in staged files, paths, commit metadata and outgoing history. The fingerprints are case-insensitive. Errors identify the affected object without quoting the content. Run `python3 tools/publication.py history` to check reachable history and refs. Before uploading a release, run `python3 tools/publication.py files` followed by the release notes and artifact paths. ZIP entries are checked individually. Review screenshots and other visual content manually.
+Use `python3 -B tools/publication.py history` to check refs and history. Run `python3 -B tools/publication.py files` followed by the notes and artifact paths before uploading. Review screenshots by hand. See [signed updates](docs/UPDATES.md) and the [release checklist](docs/READINESS.md).
 
-GitHub Actions repeats the history and metadata checks on pushes and pull requests. Release checks run after publication. Local hooks work before publication only in clones where they are installed.
+## Further reading
 
-## Before submitting a change
-
-1. Add a focused test covering the change. Keep privilege checks in Rust. Escape all page-derived text before rendering it in the controls.
-2. Test the smallest supported window, both sidebar modes, multiple Spaces and keyboard navigation. For URL changes, check a nested subdomain, a lookalike domain, a non-web scheme, a source label and at least one no-match case.
-3. For profile changes, set a harmless cookie on a test site. Check another profile, a private window, a restored session and shared Favorites. For sync changes, verify two fresh directories, a wrong key, a damaged file and a repeated merge.
-4. Describe the OS and runtime actually exercised. Include steps, expected results and any limitations. Keep profiles, raw proprietary assets, third-party binaries and secrets out of source commits.
-
-## Local browser checks
-
-With a built Mac bundle, run `python3 tools/auth_smoke.py target/Cove.app/Contents/MacOS/cove` for the loopback sign-in suite or `python3 tools/benchmark.py target/Cove.app/Contents/MacOS/cove` for the performance scenarios. Each opens temporary browser windows. Keep other WebKit clients idle during the benchmark.
-
-## WebKit release checklist
-
-Review [update signing and release procedures](UPDATES.md).
-
-Run the native build matrix on macOS, Windows and Linux. Use actual target systems to test HTTP and HTTPS association, download and file pickers, login redirects, temporary windows, extensions and restart. Verify the Mac signature and Linux dynamic dependencies. Verify the Windows runtime and loader on a clean machine. Review third-party notices and dependency licenses for each release. Publish checksums and changes alongside the artifacts. Use a distribution signing identity and macOS notarization for a public release when available.
-
-Contributions to the original project code are under the MIT license. Keep dependencies and their notices identifiable.
+[Mac architecture](docs/mac.md) · [Desktop integration](desktop/README.md) · [Browser checks](docs/FEATURES.md) · [Window verification](docs/VERIFICATION.md) · [Media and memory](docs/ENDURANCE.md) · [Workspace recovery](docs/MIGRATION.md)

@@ -6,6 +6,44 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+// Leave existing Chromium profiles in place so their saved logins, workspace
+// and permissions remain attached to the same data directory.
+const PREVIEW: &str = if cfg!(target_os = "macos") {
+    "CoveChromiumLab3"
+} else {
+    "CoveLabDesktop"
+};
+
+pub fn browser_root(base: &Path) -> io::Result<PathBuf> {
+    for name in ["CoveChromium", PREVIEW] {
+        let path = base.join(name);
+        match path.symlink_metadata() {
+            Ok(info) if info.is_dir() => return Ok(path),
+            Ok(_) => return Err(io::Error::other("Cove needs a real profile directory")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(base.join("CoveChromium"))
+}
+
+#[test]
+fn browser_directory_preserves_existing_profiles() {
+    let root = tempfile::tempdir().unwrap();
+    let choose = || browser_root(root.path());
+    let new = root.path().join("CoveChromium");
+    let previous = root.path().join(PREVIEW);
+    assert_eq!(choose().unwrap(), new);
+    fs::create_dir(&previous).unwrap();
+    assert_eq!(choose().unwrap(), previous);
+    fs::write(&new, "invalid").unwrap();
+    assert!(choose().is_err());
+    fs::remove_file(&new).unwrap();
+    fs::create_dir(&new).unwrap();
+    assert_eq!(choose().unwrap(), new);
+    assert!(previous.is_dir());
+}
+
 pub struct Profile {
     pub dir: PathBuf,
     _lock: File,
@@ -38,7 +76,10 @@ impl Profile {
             Err(e) => return Err(e),
             Ok(bytes) => {
                 let invalid = || {
-                    io::Error::other(format!("Cannot read {}. It has been left intact. Check previous.json in the same folder.",path.display()))
+                    io::Error::other(format!(
+                        "Cannot read {}. It has been left intact. Check previous.json in the same folder.",
+                        path.display()
+                    ))
                 };
                 let mut s: Session = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
                 s.rules.retain(|r| !crate::security::transient(&r.pattern));
@@ -138,10 +179,10 @@ pub fn engine_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    if let Err(e) = builder.create(&dir) {
-        if e.kind() != io::ErrorKind::AlreadyExists {
-            return Err(e);
-        }
+    if let Err(e) = builder.create(&dir)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
     }
     if !dir.symlink_metadata()?.is_dir() {
         return Err(io::Error::other("Browser data requires an ordinary folder"));
@@ -193,7 +234,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn private_files_and_directory() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("profile");
         let (mut profile, s) = Profile::open(p.clone()).unwrap();
@@ -223,9 +264,11 @@ mod tests {
         let (_p, s) = Profile::open(dir.clone()).unwrap();
         assert_eq!(s.tabs.last().unwrap().url, "https://example.org/");
         for name in ["session.json", "previous.json"] {
-            assert!(!fs::read_to_string(dir.join(name))
-                .unwrap()
-                .contains("DEMO_ONCE"));
+            assert!(
+                !fs::read_to_string(dir.join(name))
+                    .unwrap()
+                    .contains("DEMO_ONCE")
+            );
         }
     }
 }

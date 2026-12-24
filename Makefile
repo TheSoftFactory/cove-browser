@@ -1,22 +1,22 @@
-# Native Chromium developer entry point. Packaging requires the verified engine.
-.PHONY: all chromium test-chromium package webkit
+.PHONY: all test test-chromium chromium package version
 all: chromium
 
-chromium:
-	cd lab && cargo build --release --workspace --locked
+version:
+	python3 -B tools/version.py
 
-test-chromium:
-	cd lab && cargo fmt --all -- --check
-	cd lab && cargo clippy --workspace --all-targets --release --locked -- -D warnings
-	cd lab && cargo test --release --workspace --locked
-	cd lab && node tests/panel.mjs
-	node --check lab/tests/features.mjs
-	python3 -B -m unittest discover -s lab/tests/benchmark
-	python3 -B lab/tests/benchmark/endurance_checks.py
+chromium: version
+	cargo build --release --workspace --locked
+
+test test-chromium: version
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets --release --locked -- -D warnings
+	cargo test --release --workspace --locked
+	node tests/panel.mjs
+	node desktop/windows.test.mjs
+	node --check tests/features.mjs
+	python3 -B -m unittest discover -s tests/benchmark
+	python3 -B tests/benchmark/endurance_checks.py
 	python3 -B tools/test_publication.py
 
 package:
-	sh lab/package.sh "$(ENGINE)" "$(OUT)"
-
-webkit:
-	cargo build --release --locked
+	sh package.sh "$(ENGINE)" "$(OUT)"

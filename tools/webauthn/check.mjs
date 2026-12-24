@@ -159,7 +159,7 @@ server.listen(0, '127.0.0.1', () => {
   origin = 'http://localhost:' + server.address().port;
   const profile = mkdtempSync(join(tmpdir(), 'cove-keys-'));
   const app = spawn(resolve(process.argv[2]), [origin], {
-    env: { ...process.env, COVE_PROFILE: profile },
+    env: { ...process.env, COVE_LAB_ROOT: profile },
     stdio: 'ignore',
   });
   console.log('Local check ready', origin);

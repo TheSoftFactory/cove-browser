@@ -156,7 +156,11 @@ impl Board {
         let ink = [
             "#aa6400", "#1766a8", "#b33a6e", "#167240", "#6440be", "#262136",
         ];
-        let mut html=format!("<!doctype html><meta charset=utf-8><title>{}</title><style>body{{font:16px system-ui;background:#f3f2fa;margin:0}}h1{{padding-left:24px}}main{{position:relative}}article{{width:202px;padding:16px;border-radius:12px;position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 4px 20px #31305218}}a{{display:block;margin-top:12px}}</style><h1>{}</h1><main><svg width='2560' height='1900'>",escape(&self.title),escape(&self.title));
+        let mut html = format!(
+            "<!doctype html><meta charset=utf-8><title>{}</title><style>body{{font:16px system-ui;background:#f3f2fa;margin:0}}h1{{padding-left:24px}}main{{position:relative}}article{{width:202px;padding:16px;border-radius:12px;position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 4px 20px #31305218}}a{{display:block;margin-top:12px}}</style><h1>{}</h1><main><svg width='2560' height='1900'>",
+            escape(&self.title),
+            escape(&self.title)
+        );
         for line in &self.strokes {
             html.push_str(&format!("<polyline fill='none' stroke='{}' stroke-linecap='round' stroke-width='3' points='",ink[line.color as usize]));
             for [x, y] in &line.points {
@@ -200,13 +204,13 @@ impl Session {
         if crate::security::transient(raw) {
             return (Destination::Current, self.current);
         }
-        if let Ok(u) = Url::parse(raw) {
-            if let Some(rule) = self.rules.iter().find(|r| r.applies(&u, source)) {
-                if rule.target == Destination::Space {
-                    return (Destination::Space, rule.space);
-                }
-                return (rule.target.clone(), self.current);
+        if let Ok(u) = Url::parse(raw)
+            && let Some(rule) = self.rules.iter().find(|r| r.applies(&u, source))
+        {
+            if rule.target == Destination::Space {
+                return (Destination::Space, rule.space);
             }
+            return (rule.target.clone(), self.current);
         }
         (
             if external && self.little {
@@ -228,11 +232,11 @@ impl Session {
     }
     pub fn reset_shared(&mut self) {
         for t in &mut self.tabs {
-            if t.space == 0 {
-                if let Some(pin) = &t.pin {
-                    t.url = pin.clone();
-                    t.title = pin.clone();
-                }
+            if t.space == 0
+                && let Some(pin) = &t.pin
+            {
+                t.url = pin.clone();
+                t.title = pin.clone();
             }
         }
     }

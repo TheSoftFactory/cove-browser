@@ -1,9 +1,9 @@
-name: Chromium desktop
+name: Windows and Linux
 on:
   workflow_dispatch:
   push:
-    branches: [main, port/desktop, feature/desktop-windows]
-    paths: ['lab/**', 'src/**', 'tools/publication.py', '.github/workflows/desktop-preview.yml']
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 concurrency:
@@ -16,16 +16,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            file: Cove-Lab-Linux-x64
+            file: Cove-Linux-x64
             suffix: ''
           - os: windows-2025
-            file: Cove-Lab-Windows-x64.exe
+            file: Cove-Windows-x64.exe
             suffix: '.exe'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
-    defaults:
-      run:
-        working-directory: lab/desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -38,49 +35,59 @@ jobs:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            lab/desktop/target/release
-          key: browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-${{ github.sha }}
+            target/release
+          key: browser-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-
+            browser-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             browser-v1-${{ runner.os }}-
       - name: Install Linux build and display libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxres-dev libxext-dev libatspi2.0-dev at-spi2-core dbus-x11 libxkbcommon-x11-dev libxkbcommon-dev libfontconfig-dev libxcb1-dev libx11-xcb-dev libasound2t64 libnss3 libatk-bridge2.0-0t64 libgbm1 mesa-vulkan-drivers libvulkan1 xvfb openbox
-      - run: node windows.test.mjs
+      - run: python -B tools/version.py
+      - run: node desktop/windows.test.mjs
       - run: cargo build --release --locked
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            lab/desktop/target/release
-          key: browser-v1-${{ runner.os }}-${{ hashFiles('lab/desktop/Cargo.lock') }}-${{ github.sha }}
+            target/release
+          key: browser-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
       - run: cargo test --release --locked
       - name: Link and verify Windows release label
         if: runner.os == 'Windows'
-        run: python -B windows_candidate.py
+        run: python -B desktop/windows_candidate.py
+      - name: Check the Windows product name and version
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = python -B tools/version.py
+          $info = (Get-Item target/release/cove.exe).VersionInfo
+          if ($info.ProductName -ne 'Cove' -or $info.FileDescription -ne 'Cove' -or $info.ProductVersion -ne $version) {
+            throw "Unexpected application identity"
+          }
       - name: Inspect executable
         id: inspect
         env:
           COVE_BINARY_DIAGNOSTICS: 1
         shell: bash
         run: |
-          cp 'target/release/cove-lab${{ matrix.suffix }}' '${{ matrix.file }}'
-          python -B ../../tools/publication.py files '${{ matrix.file }}'
+          cp 'target/release/cove${{ matrix.suffix }}' '${{ matrix.file }}'
+          python -B tools/publication.py files '${{ matrix.file }}'
           sha256sum '${{ matrix.file }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.file }}
-          path: lab/desktop/${{ matrix.file }}
+          path: ${{ matrix.file }}
           if-no-files-found: error
           retention-days: 3
       - name: Linux packaged window, navigation and reopen
         if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Linux' }}
         run: |
-          sh ubuntu-engine.sh
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x960x24 +extension X-Resource' sh -c 'openbox >/dev/null 2>&1 & python3 -B smoke.py ./Cove-Lab-Linux-x64'
+          sh desktop/ubuntu-engine.sh
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x960x24 +extension X-Resource' sh -c 'openbox >/dev/null 2>&1 & python3 -B desktop/smoke.py ./Cove-Linux-x64'
       - name: Windows packaged window, navigation and reopen
         if: ${{ !cancelled() && steps.inspect.outcome != 'skipped' && runner.os == 'Windows' }}
-        run: python -B smoke.py ./Cove-Lab-Windows-x64.exe
+        run: python -B desktop/smoke.py ./Cove-Windows-x64.exe

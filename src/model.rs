@@ -68,7 +68,9 @@ pub fn resolve(input: &str, engine: &str) -> Result<String, &'static str> {
         return Err("Only HTTP and HTTPS addresses without embedded credentials are supported.");
     }
     if crate::security::transient(s) {
-        return Err("This looks like sign-in data. Open a complete website address instead of searching for it.");
+        return Err(
+            "This looks like sign-in data. Open a complete website address instead of searching for it.",
+        );
     }
     let mut u = Url::parse(match engine {
         "Google" => "https://www.google.com/search",
@@ -273,15 +275,14 @@ impl Session {
             if space != 0 {
                 self.switch(space);
             }
-            if folder != 0 {
-                if let Some(f) = self
+            if folder != 0
+                && let Some(f) = self
                     .spaces
                     .iter_mut()
                     .flat_map(|s| &mut s.folders)
                     .find(|f| f.id == folder)
-                {
-                    f.folded = false;
-                }
+            {
+                f.folded = false;
             }
         }
         self.spaces

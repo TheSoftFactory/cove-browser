@@ -120,10 +120,10 @@ pub fn redact_tab(t: &mut Tab) {
         t.url = root(&t.url);
         t.title = t.url.clone();
     }
-    if let Some(pin) = &mut t.pin {
-        if transient(pin) {
-            *pin = root(pin);
-        }
+    if let Some(pin) = &mut t.pin
+        && transient(pin)
+    {
+        *pin = root(pin);
     }
     if transient(&t.title) {
         t.title.clear();
@@ -174,10 +174,10 @@ impl Session {
             if let Some(u) = web(&t.url) {
                 t.url = u;
             }
-            if let Some(pin) = &mut t.pin {
-                if let Some(u) = web(pin) {
-                    *pin = u;
-                }
+            if let Some(pin) = &mut t.pin
+                && let Some(u) = web(pin)
+            {
+                *pin = u;
             }
         }
         for b in &mut self.boards {
@@ -187,27 +187,6 @@ impl Session {
                 }
             }
         }
-    }
-}
-
-/// A fresh nonce and a separate per-view IPC key for bundled controls.
-/// No key or browser command parser is installed in a website.
-pub struct Controls {
-    pub html: String,
-    key: String,
-}
-impl Controls {
-    pub fn new(html: &str) -> Self {
-        let key = format!("{}:", hex::encode(random::<24>()));
-        let nonce = hex::encode(random::<20>());
-        let html = html.replace("@NONCE@", &nonce).replace("@CONTROL@", &key);
-        Self { html, key }
-    }
-    pub fn handler(self) -> (String, impl Fn(&str, usize) -> Option<&str>) {
-        let key = self.key;
-        (self.html, move |raw, limit| {
-            raw.strip_prefix(&key).filter(|v| v.len() <= limit)
-        })
     }
 }
 
@@ -289,21 +268,10 @@ mod tests {
         let parsed: Session = serde_json::from_str(&saved).unwrap();
         assert_eq!(parsed.tab(id).unwrap().url, "https://example.org/");
         s.close(id);
-        assert!(!serde_json::to_string(&s.durable())
-            .unwrap()
-            .contains("FAKE_AUTH_CODE"));
-    }
-    #[test]
-    fn each_controller_requires_its_own_key() {
-        let template = "<script nonce='@NONCE@'>@CONTROL@</script>";
-        let a = Controls::new(template);
-        let b = Controls::new(template);
-        assert_ne!(a.html, b.html);
-        let valid = format!("{}ready", a.key);
-        let (_, verify) = a.handler();
-        assert_eq!(verify(&valid, 5), Some("ready"));
-        assert!(verify(&valid, 4).is_none());
-        assert!(verify("ready", 32).is_none());
-        assert!(verify(&format!("{}ready", b.key), 32).is_none());
+        assert!(
+            !serde_json::to_string(&s.durable())
+                .unwrap()
+                .contains("FAKE_AUTH_CODE")
+        );
     }
 }

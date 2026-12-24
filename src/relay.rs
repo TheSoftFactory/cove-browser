@@ -1,7 +1,7 @@
 //! Each device publishes its own encrypted document. A peer can add to the local
 //! library, never overwrite existing spaces or publish cookies or executable code.
 use super::*;
-use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::Aead};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -388,14 +388,18 @@ mod tests {
         let key = random();
         let data = seal(&key, &serde_json::to_vec(&snapshot).unwrap()).unwrap();
         let imported = open(&key, &data).unwrap();
-        assert!(!imported
-            .links
-            .iter()
-            .any(|l| l.url.contains("TEST_CALLBACK")));
-        assert!(imported
-            .links
-            .iter()
-            .any(|l| l.url == "https://example.org/help"));
+        assert!(
+            !imported
+                .links
+                .iter()
+                .any(|l| l.url.contains("TEST_CALLBACK"))
+        );
+        assert!(
+            imported
+                .links
+                .iter()
+                .any(|l| l.url == "https://example.org/help")
+        );
     }
     #[test]
     fn snapshots_exclude_transient_parameters() {

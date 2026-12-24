@@ -13,9 +13,7 @@ let service = "org.covebrowser.chromiumlab3.release-v1"
 let keyLabel = "Cove Lab update signing key"
 let limit = 512 * 1024 * 1024
 #else
-let service = "org.covebrowser.desktop.release-v1"
-let keyLabel = "Cove update signing key"
-let limit = 64 * 1024 * 1024
+#error("Build with DESKTOP_CHANNEL or CHROMIUM_CHANNEL")
 #endif
 func fail(_ text: String) -> Never {
     FileHandle.standardError.write(Data((text + "\n").utf8))
@@ -66,14 +64,12 @@ do {
     let bytes = try Data(contentsOf: artifact, options: .mappedIfSafe)
     guard !bytes.isEmpty && bytes.count <= limit else { fail("Invalid artifact size") }
 #if DESKTOP_CHANNEL
-    let names = ["chromium-windows-x64": "Cove-Lab-Windows-x64.exe",
-                 "chromium-linux-x64": "Cove-Lab-Linux-x64"]
+    let names = ["chromium-windows-x64": "Cove-Windows-x64.exe",
+                 "chromium-linux-x64": "Cove-Linux-x64"]
     guard names[arguments[4]] == artifact.lastPathComponent else { fail("Wrong desktop target") }
 #elseif CHROMIUM_CHANNEL
-    guard arguments[4] == "chromium-mac-arm64", artifact.lastPathComponent == "Cove-Lab-Mac-arm64.zip"
+    guard arguments[4] == "chromium-mac-arm64", artifact.lastPathComponent == "Cove-Mac-arm64.zip"
         else { fail("Expected an Apple silicon Chromium preview") }
-#else
-    guard !arguments[4].hasPrefix("chromium-") else { fail("Wrong channel") }
 #endif
     let manifest: [String: Any] = [
         "project": "TheSoftFactory/cove-browser",

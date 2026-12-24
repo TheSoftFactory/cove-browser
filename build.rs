@@ -1,43 +1,35 @@
-//! Compile the small native macOS credential-access menu in the app process.
-use std::{env, path::PathBuf, process::Command};
+#[path = "desktop/build_viewport.rs"]
+mod build_viewport;
 
 fn main() {
-    println!("cargo:rerun-if-changed=packaging/PasskeyAccess.m");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-        return;
+    build_viewport::build();
+    if cfg!(windows) && std::env::var("TARGET").is_ok_and(|t| t.ends_with("windows-msvc")) {
+        windows_resources();
     }
-    assert_eq!(
-        env::var("CARGO_CFG_TARGET_ARCH").as_deref(),
-        Ok("aarch64"),
-        "Mac builds require an Apple silicon target"
-    );
-    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("PasskeyAccess.o");
-    let status = Command::new("/usr/bin/xcrun")
-        .args([
-            "--sdk",
-            "macosx",
-            "clang",
-            "-arch",
-            "arm64",
-            "-mmacosx-version-min=14.0",
-            "-fobjc-arc",
-            "-fblocks",
-            "-Os",
-            "-Wall",
-            "-Werror",
-            "-c",
-            "packaging/PasskeyAccess.m",
-            "-o",
-        ])
-        .arg(&object)
+}
+
+// Explorer and Task Manager read this version. GPUI loads icon resource 1.
+fn windows_resources() {
+    use std::{env, path::PathBuf};
+    println!("cargo:rerun-if-changed=desktop/Cove.rc");
+    println!("cargo:rerun-if-changed=packaging/Cove.ico");
+    let version = env!("CARGO_PKG_VERSION");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let rc = out.join("Cove.rc");
+    let res = out.join("Cove.res");
+    let template = include_str!("desktop/Cove.rc")
+        .replace("@VERSION@", version)
+        .replace("@NUMBERS@", &version.replace('.', ","));
+    std::fs::write(&rc, template).unwrap();
+    std::fs::copy("packaging/Cove.ico", out.join("Cove.ico")).unwrap();
+    let ok = cc::windows_registry::find(&env::var("TARGET").unwrap(), "rc.exe")
+        .expect("Install the Windows SDK resource compiler")
+        .current_dir(&out)
+        .args(["/nologo", "/fo"])
+        .arg(&res)
+        .arg(rc)
         .status()
-        .expect("Apple command line tools required");
-    assert!(
-        status.success(),
-        "Could not build the Mac passkey access menu"
-    );
-    println!("cargo:rustc-link-arg-bins={}", object.display());
-    println!("cargo:rustc-link-lib=framework=AuthenticationServices");
-    println!("cargo:rustc-link-lib=framework=Security");
-    println!("cargo:rustc-link-lib=framework=AppKit");
+        .expect("run Windows resource compiler");
+    assert!(ok.success(), "Windows app metadata compilation failed");
+    println!("cargo:rustc-link-arg-bin=cove={}", res.display());
 }

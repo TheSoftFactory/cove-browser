@@ -117,8 +117,8 @@ def install():
 
 # Release bundles alone include a vendor domain table and Unicode data.
 # Pin the exact shipped engine bytes, including the separately signed host
-# copy made by lab/mac/storage.py. Never exempt a filename or directory alone.
-ENGINE = "Cove Lab.app/Contents/Helpers/Chromium.app/Contents/Frameworks/"
+# copy made by mac/storage.py. Never exempt a filename or directory alone.
+ENGINE = "Cove.app/Contents/Helpers/Chromium.app/Contents/Frameworks/"
 FRAMEWORK = ENGINE + "Chromium Framework.framework/Versions/159.0.8154.112/"
 ENGINE_BYTES = {
     FRAMEWORK + "Chromium Framework":
@@ -141,7 +141,7 @@ def files(path):
     check(path.read_bytes(), "file")
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
-            chromium = path.name == "Cove-Lab-Mac-arm64.zip"
+            chromium = path.name == "Cove-Mac-arm64.zip"
             verified = set()
             for item in archive.infolist():
                 check(item.filename.encode(), "ZIP member name")

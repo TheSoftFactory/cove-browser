@@ -91,7 +91,13 @@ impl Import {
             .iter()
             .filter(|l| l.kind == Kind::Favorite)
             .count();
-        format!("{} links · {} shared favorites · {} skipped\n{}\n\nThis adds new Spaces and keeps existing tabs. Matching favorites are merged. No sites will open.",self.links.len(),fav,self.skipped,names.join(" · "))
+        format!(
+            "{} links · {} shared favorites · {} skipped\n{}\n\nThis adds new Spaces and keeps existing tabs. Matching favorites are merged. No sites will open.",
+            self.links.len(),
+            fav,
+            self.skipped,
+            names.join(" · ")
+        )
     }
     pub fn apply(self, s: &mut Session) -> usize {
         let mut spaces = HashMap::new();
@@ -99,17 +105,16 @@ impl Import {
         let mut count = 0;
         for l in self.links {
             let fav = l.kind == Kind::Favorite;
-            if fav {
-                if let Some(t) = s
+            if fav
+                && let Some(t) = s
                     .tabs
                     .iter_mut()
                     .find(|t| t.space == 0 && t.pin.as_ref() == Some(&l.url))
-                {
-                    if !l.title.is_empty() {
-                        t.name = l.title;
-                    }
-                    continue;
+            {
+                if !l.title.is_empty() {
+                    t.name = l.title;
                 }
+                continue;
             }
             let space = if fav {
                 0
@@ -254,7 +259,7 @@ impl Import {
         }
     }
     fn html(&mut self, raw: &str) {
-        use quick_xml::{events::Event as E, Reader};
+        use quick_xml::{Reader, events::Event as E};
         let mut r = Reader::from_str(raw);
         r.config_mut().check_end_names = false;
         r.config_mut().allow_unmatched_ends = true;
@@ -379,7 +384,7 @@ mod tests {
     use super::*;
     #[test]
     fn import_skips_callback_and_exports_plain_labels() {
-        let input="# Spaces\n## Home\n### Today\n- [Sign in](https://example.org/cb?code=fixture)\n- [News](https://example.org/news)";
+        let input = "# Spaces\n## Home\n### Today\n- [Sign in](https://example.org/cb?code=fixture)\n- [News](https://example.org/news)";
         let reader = Import::parse(input, false).unwrap();
         assert_eq!(reader.skipped, 1);
         let mut s = Session::default();
@@ -419,11 +424,13 @@ mod tests {
     }
     #[test]
     fn reject_non_web_bookmarks() {
-        assert!(Import::parse(
-            "- [Hidden](file:///test)\n- [Data](data:text/plain,hi)",
-            false
-        )
-        .is_err());
+        assert!(
+            Import::parse(
+                "- [Hidden](file:///test)\n- [Data](data:text/plain,hi)",
+                false
+            )
+            .is_err()
+        );
     }
     #[test]
     fn bookmarks() {

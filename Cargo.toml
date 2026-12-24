@@ -1,45 +1,80 @@
-[package]
-name = "cove-browser"
-version = "0.4.2"
-edition = "2021"
-description = "Account-free native desktop browser with isolated workspaces"
+[workspace]
+members = ["mac/bridge"]
+default-members = ["."]
+resolver = "3"
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
 license = "MIT"
 
-[[bin]]
+[package]
 name = "cove"
-path = "src/main.rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "A Chromium browser with a native sidebar, Spaces and link previews"
 
 [dependencies]
-wry = "0.58.2"
-tao = "0.38"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-url = "2"
-percent-encoding = "2"
-dirs = "6"
-tempfile = "3"
+anyhow = "1"
+async-channel = "2"
+chacha20poly1305 = "0.10"
+directories = "6"
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
 fs2 = "0.4"
-rfd = "0.18"
+futures = "0.3"
 getrandom = "0.4"
+gpui = { version = "=0.3.0", default-features = false }
+hex = "0.4"
+html-escape = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41"
-html-escape = "0.2"
-chacha20poly1305 = "0.10"
-hex = "0.4"
-zeroize = "1.9"
-ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
-sha2 = "0.11"
+rfd = "0.18"
 semver = "1"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.19"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+unicode-segmentation = "1"
+url = "2"
+zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.22", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders", "font-kit"] }
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11"] }
+interprocess = "2"
+jiff = "0.2"
+raw-window-handle = "0.6"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tar = { version = "0.4.47", default-features = false }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+
+[build-dependencies]
+cc = "1"
 
 [lints.rust]
 unsafe_code = "forbid"
 
+[features]
+visual-test = ["gpui_platform/test-support"]
+
 [profile.release]
 strip = true
-lto = "thin"
+
+# Keep the platform cursor constants in a single code generation unit.
+[profile.release.package.gpui_platform_linux]
+codegen-units = 1
+[profile.release.package.x11rb]
+codegen-units = 1

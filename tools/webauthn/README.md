@@ -6,7 +6,7 @@ From the repository root, install the locked test dependencies and run the check
 
 ```sh
 npm ci --prefix tools/webauthn --ignore-scripts
-node tools/webauthn/check.mjs target/Cove.app/Contents/MacOS/cove
+node tools/webauthn/check.mjs /absolute/path/Cove.app/Contents/MacOS/cove
 ```
 
 For Windows or Linux, give the path to the built executable instead. The server binds to IPv4 loopback on a random port. It opens a temporary Cove profile at a localhost origin. Only approve a credential operation on localhost.

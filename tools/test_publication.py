@@ -10,7 +10,7 @@ import publication
 class ReleaseChecks(unittest.TestCase):
     def test_incomplete_or_changed_payload(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "Cove-Lab-Mac-arm64.zip"
+            path = Path(folder) / "Cove-Mac-arm64.zip"
             with zipfile.ZipFile(path, "w") as z:
                 z.writestr("app", "test")
             with self.assertRaisesRegex(SystemExit, "Incomplete"):

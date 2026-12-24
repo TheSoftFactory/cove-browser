@@ -1,0 +1,19 @@
+[package]
+name = "cove-appkit"
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+cove = { path = "../.." }
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"
+
+[lints.rust]
+unsafe_code = "deny"

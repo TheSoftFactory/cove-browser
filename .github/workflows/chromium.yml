@@ -1,8 +1,8 @@
-name: Chromium preview
+name: Mac
 on:
   workflow_dispatch:
   push:
-    branches: [main, experiment/chromium-gpui]
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -13,9 +13,6 @@ jobs:
   apple-silicon:
     runs-on: macos-26
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: lab
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,6 +21,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - run: python3 -B tools/version.py
       - run: cargo fmt --all -- --check
       - run: node tests/panel.mjs
       - run: node --check tests/features.mjs
