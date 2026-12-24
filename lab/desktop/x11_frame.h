@@ -12,11 +12,16 @@ bool sibling(pid_t pid) {
     if (!status) return false;
     char line[256];
     int parent = 0;
+    char state = 0;
     while (fgets(line, sizeof(line), status)) {
-        if (sscanf(line, "PPid: %d", &parent) == 1) break;
+        if (!state) sscanf(line, "State: %c", &state);
+        if (!parent) sscanf(line, "PPid: %d", &parent);
+        if (state && parent) break;
     }
     fclose(status);
-    return pid != getpid() && parent == getppid();
+    // The shell reaps the browser after the observer closes its pipe. A
+    // zombie still answers kill(pid, 0), which would deadlock shutdown.
+    return state && state != 'Z' && state != 'X' && pid != getpid() && parent == getppid();
 }
 
 struct XConnection {
@@ -104,13 +109,14 @@ struct XConnection {
         return result;
     }
 
-    bool candidate(Window window) const {
+    bool candidate(Window window, bool *mapped = nullptr) const {
         XWindowAttributes attr{};
         Window transient;
         if (!XGetWindowAttributes(display, window, &attr) || attr.override_redirect ||
             attr.c_class != InputOutput || attr.width < 64 || attr.height < 48 ||
             !owned(window, browser) || XGetTransientForHint(display, window, &transient))
             return false;
+        if (mapped) *mapped = attr.map_state != IsUnmapped;
         unsigned long count = 0;
         auto types = property(window, type, XA_ATOM, count);
         bool main = types && types[0] == normal;
@@ -133,24 +139,37 @@ int watch(uint32_t browser) {
     if (x.open(0, browser)) return 1;
     Display *d = x.display;
     XSelectInput(d, x.root, SubstructureNotifyMask | PropertyChangeMask);
-    std::vector<Window> seen;
+    std::set<Window> seen, concealed;
     auto inspect = [&](Window w) {
-        if (std::find(seen.begin(), seen.end(), w) != seen.end() || !x.candidate(w)) return;
+        if (seen.count(w)) return;
+        bool mapped = false;
+        if (!x.candidate(w, &mapped)) {
+            // Transient and always-on-top hints can follow the type hint.
+            if (concealed.erase(w) && x.owned(w, browser))
+                XShapeCombineMask(d, w, ShapeBounding, 0, 0, None, ShapeSet);
+            return;
+        }
         XSelectInput(d, w, StructureNotifyMask);
         XShapeCombineRectangles(d, w, ShapeBounding, 0, 0, nullptr, 0, ShapeSet, Unsorted);
         XSync(d, False);
+        if (!mapped) {
+            concealed.insert(w);
+            return;
+        }
         if (!x.owned(w, browser)) return;
-        seen.push_back(w);
+        concealed.erase(w);
+        seen.insert(w);
         found(w);
     };
     bool scan = true;
-    while (getppid() == x.shell && kill(browser, 0) == 0) {
+    while (getppid() == x.shell && sibling(x.browser)) {
         while (XPending(d)) {
             XEvent e{};
             XNextEvent(d, &e);
             if (e.type == DestroyNotify) {
                 Window w = e.xdestroywindow.window;
-                seen.erase(std::remove(seen.begin(), seen.end(), w), seen.end());
+                seen.erase(w);
+                concealed.erase(w);
             } else if (e.type == CreateNotify) {
                 Window w = e.xcreatewindow.window;
                 if (x.owned(w, browser) && !e.xcreatewindow.override_redirect) {
@@ -258,6 +277,7 @@ struct FrameControls {
 
     void read_bar(const Accessible &bar, int depth) {
         if (depth > 5 || --budget < 0) return;
+        bool after_address = !!address;
         std::vector<Accessible> buttons;
         children(bar, 128, [&](const Accessible &item, AtspiRole role) {
             if (role == ATSPI_ROLE_ENTRY || role == ATSPI_ROLE_COMBO_BOX) {
@@ -266,18 +286,33 @@ struct FrameControls {
                     if (!buttons.empty()) site = buttons.back();
                 }
             } else if (button(role)) {
-                auto name = label(item);
-                if (name == "Incognito" || name == "Incognito mode") incognito = true;
-                if (name == "Extensions" || name == "Extensions menu") {
-                    extensions = item;
-                    if (depth > 0) pins = buttons;
+                if (!depth && address) {
+                    // An extension can choose any name. Only a direct toolbar
+                    // button can identify the private profile or the app menu.
+                    auto name = label(item);
+                    if (name == "Incognito" || name == "Incognito mode" ||
+                        name.rfind("Incognito (", 0) == 0 ||
+                        name.find(" open Incognito windows") != std::string::npos)
+                        incognito = true;
+                    menu = item;
                 }
-                if (!depth && address) menu = item;
-                if (buttons.size() < 100) buttons.push_back(item);
+                if (buttons.size() <= 100) buttons.push_back(item);
             } else if (group(role)) {
                 read_bar(item, depth + 1);
             }
         });
+        // Chromium keeps user-pinned actions and its menu together in a
+        // separate group after the address field. The menu is always last.
+        if (after_address && depth && !extensions && !buttons.empty()) {
+            auto name = label(buttons.back());
+            if (name == "Extensions" || name == "Extensions menu" ||
+                name.rfind("Extensions allowed on this site", 0) == 0 ||
+                name.rfind("Extensions not allowed on this site", 0) == 0) {
+                extensions = buttons.back();
+                buttons.pop_back();
+                pins = std::move(buttons);
+            }
+        }
     }
 
     void read_rows(const Accessible &list, int depth) {
@@ -313,10 +348,11 @@ struct FrameControls {
 
 struct Viewport : XConnection {
     Window clip = None;
-    Accessible frame;
+    Accessible frame, pending;
+    int pending_width = 0;
     int inset = -1;
     bool private_mode = false;
-    bool accessibility = false, was_focused = false;
+    bool accessibility = false, was_focused = false, shown = false;
     int missing = 0;
 
     bool select_window(uintptr_t handle) {
@@ -363,8 +399,12 @@ struct Viewport : XConnection {
         // Only this connection may reposition the embedded child. In particular,
         // a fullscreen request cannot move it down and expose its controls.
         XSelectInput(display, clip, SubstructureRedirectMask);
+        // Empty shape keeps the browser invisible but mapped. This lets
+        // the active shell open a window or submit a URL from its Start Page.
+        XShapeCombineRectangles(display, clip, ShapeBounding, 0, 0, nullptr, 0, ShapeSet, Unsorted);
+        XMapRaised(display, clip);
         // Withdraw from the WM before reparenting, then restore the normal
-        // bounding shape only inside the unmapped clipping window.
+        // bounding shape only inside the concealed clipping window.
         const uint64_t deadline = now_ms() + 2000;
         for (int attempt = 0; attempt < 3; ++attempt) {
             if (!owned(parent, shell) || !owned(child, browser)) return false;
@@ -397,16 +437,16 @@ struct Viewport : XConnection {
         if (current == from) XSetInputFocus(display, to, RevertToParent, CurrentTime);
     }
 
-    bool layout(const Bounds &b, bool) const {
+    bool layout(const Bounds &b, bool) {
         XWindowAttributes outer{}, inner{};
         if (!embedded() || !XGetWindowAttributes(display, clip, &outer) ||
             !XGetWindowAttributes(display, child, &inner)) return false;
         // Keep the clip closed until there is a trusted upper boundary.
         bool visible = b.visible && inset > 0;
-        bool was_visible = outer.map_state != IsUnmapped;
-        if (!visible && was_visible) {
+        if (!visible && shown) {
             focus(child, parent);
-            XUnmapWindow(display, clip);
+            XShapeCombineRectangles(display, clip, ShapeBounding, 0, 0, nullptr, 0, ShapeSet, Unsorted);
+            shown = false;
         }
         if (inset <= 0) return true;
         if (outer.x != b.x || outer.y != b.y || outer.width != b.width || outer.height != b.height)
@@ -415,24 +455,25 @@ struct Viewport : XConnection {
             inner.height != b.height + inset)
             XMoveResizeWindow(display, child, 0, -inset, b.width, b.height + inset);
         if (inner.map_state == IsUnmapped) XMapWindow(display, child);
-        if (visible && !was_visible) {
-            XMapRaised(display, clip);
+        if (visible && !shown) {
+            XShapeCombineMask(display, clip, ShapeBounding, 0, 0, None, ShapeSet);
             focus(parent, child);
+            shown = true;
         }
         XFlush(display);
         return embedded() && XGetWindowAttributes(display, child, &inner) &&
                inner.y == -inset && inner.width == b.width && inner.height == b.height + inset &&
                XGetWindowAttributes(display, clip, &outer) &&
                outer.x == b.x && outer.y == b.y && outer.width == b.width && outer.height == b.height &&
-               (outer.map_state != IsUnmapped) == visible;
+               outer.map_state != IsUnmapped;
     }
 
     bool bind(const XWindowAttributes &attr, bool diagnose) {
-        if (frame && !state(frame, ATSPI_STATE_DEFUNCT)) return true;
-        frame.reset();
+        if (frame) return !state(frame, ATSPI_STATE_DEFUNCT);
         auto desktop = retain_result(atspi_get_desktop(0));
         if (!desktop) return false;
         int candidates = 0;
+        Accessible match;
         if (diagnose) fprintf(stderr, "frame apps=%d window=%d,%d\n",
                               atspi_accessible_get_child_count(desktop.get(), nullptr),
                               attr.width, attr.height);
@@ -451,11 +492,24 @@ struct Viewport : XConnection {
                 if (std::abs(int64_t(r.width) * attr.height - int64_t(r.height) * attr.width)
                     > attr.width + attr.height) return;
                 ++candidates;
-                frame = item;
+                match = item;
             });
         });
-        if (candidates != 1) frame.reset();
-        return !!frame;
+        if (!match) return false;
+        // The first ratio alone may coincide with a sibling while the new
+        // frame is still starting. Require this exact AT-SPI object to
+        // follow a second, distinct resize before reading any control.
+        if (candidates == 1 && match == pending && pending_width != attr.width) {
+            frame = std::move(match);
+            pending.reset();
+            return true;
+        }
+        pending = std::move(match);
+        pending_width = attr.width;
+        int width = 1000 + (attr.width + 113) % 233;
+        XResizeWindow(display, child, width, attr.height);
+        XFlush(display);
+        return false;
     }
 
     Frame read_frame(FrameControls &bar) {
@@ -466,7 +520,7 @@ struct Viewport : XConnection {
         result.inset = inset;
         // Disposable smoke profiles can report one numerical snapshot if
         // measurement stalls. Labels, addresses and page contents stay private.
-        if (inset < 0 && ++missing == 7) {
+        if (inset < 0 && (++missing == 2 || missing == 10)) {
             const char *root_path = g_getenv("COVE_LAB_ROOT");
             bar.diagnose = root_path && *root_path &&
                            g_strcmp0(g_getenv("COVE_TEST_DESKTOP"), "1") == 0;
@@ -511,13 +565,27 @@ struct Viewport : XConnection {
 
     // XSendEvent is addressed exclusively to the selected child. No input
     // injection into the desktop, root window or another application's focus.
+    KeyCode lookup(KeySym symbol) const {
+        int first, last;
+        XDisplayKeycodes(display, &first, &last);
+        XKeyEvent event{};
+        event.display = display;
+        for (int level = 0; level <= 1; ++level) {
+            for (int code = first; code <= last; ++code) {
+                event.keycode = code;
+                if (XLookupKeysym(&event, level) == symbol) return code;
+            }
+        }
+        return 0;
+    }
+
     bool key(KeySym symbol, unsigned modifiers = 0) const {
         XEvent e{};
         e.xkey.display = display;
         e.xkey.window = child;
         e.xkey.root = root;
         e.xkey.same_screen = True;
-        e.xkey.keycode = XKeysymToKeycode(display, symbol);
+        e.xkey.keycode = lookup(symbol);
         e.xkey.state = modifiers;
         if (!e.xkey.keycode) return false;
         e.type = KeyPress;
@@ -550,7 +618,7 @@ struct Viewport : XConnection {
                 if (c < 32 || c > 126) return;
                 XKeyEvent e{};
                 e.display = display;
-                e.keycode = XKeysymToKeycode(display, c);
+                e.keycode = lookup(c);
                 if (!e.keycode) return;
                 unsigned mask = XLookupKeysym(&e, 0) == c ? 0 : ShiftMask;
                 if (XLookupKeysym(&e, mask ? 1 : 0) != c || !key(c, mask)) return;
@@ -562,6 +630,13 @@ struct Viewport : XConnection {
     }
 
     void perform(const Action &a) {
+        if (inset <= 0) return;
+        struct RestoreFocus {
+            const Viewport &view;
+            ~RestoreFocus() {
+                if (!view.shown) view.focus(view.child, view.parent);
+            }
+        } restore{*this};
         focus(parent, child);
         if (!active()) return;
         if (a.op == "new") { key(XK_t, ControlMask); return; }

@@ -152,6 +152,10 @@ int main(int argc, char **argv) {
     bool ready=false;
     std::string line, previous;
     uint64_t refresh=0;
+#ifndef _WIN32
+    int pass=0;
+    bool probe=getenv("COVE_TEST_DESKTOP") && getenv("COVE_LAB_ROOT");
+#endif
     for (;;) {
         char data[4096];
         int count = view.receive(data,sizeof(data),ready);
@@ -172,7 +176,13 @@ int main(int argc, char **argv) {
         if (!bounds.width) continue;
         std::string state;
         if (now_ms()>=refresh) {
+#ifndef _WIN32
+            if (probe && ++pass<=6) fprintf(stderr, "Reading frame %d\n",pass);
+#endif
             state = describe(view.read_frame());
+#ifndef _WIN32
+            if (probe && pass<=6) fprintf(stderr, "Read frame %d\n",pass);
+#endif
             refresh=now_ms()+400;
         }
         if (!view.layout(bounds,!ready)) {

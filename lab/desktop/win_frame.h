@@ -25,7 +25,7 @@ bool browser_window(HWND window, DWORD browser) {
     if (!window || owner(window) != browser || GetWindow(window, GW_OWNER) ||
         (GetWindowLongW(window, GWL_STYLE) & WS_CHILD) ||
         (GetWindowLongW(window, GWL_EXSTYLE) &
-         (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST))) return false;
+         (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_DLGMODALFRAME))) return false;
     wchar_t name[64]{};
     // A browser or popup has a normal system menu. This excludes tooltips,
     // extension bubbles, menus and always-on-top picture-in-picture windows.
@@ -158,6 +158,11 @@ struct Accessible {
         else node->get_accName(child_id(), &text);
         std::string result = utf8(text, SysStringLen(text));
         SysFreeString(text);
+        // Use the same representation for both the transmitted caption and
+        // the later identity check. Action names can include a second line.
+        if (!value) {
+            for (char &c : result) if (static_cast<unsigned char>(c) < 32) c = ' ';
+        }
         return result;
     }
 
@@ -173,14 +178,15 @@ struct Controls {
     Frame frame;
     Accessible address, site, extensions;
     std::vector<Accessible> actions, tabs;
-    int budget = 220;
+    int frame_budget = 220, tab_budget = 1200;
     bool saw_tabs = false;
 
     void scan(const Accessible &item, int depth, bool toolbar, bool tab_list) {
         LONG count = 0;
         if (depth > 13 || FAILED(item.node->get_accChildCount(&count))) return;
         std::vector<Accessible> buttons;
-        for (LONG i = 1; i <= count && (tab_list ? i <= 1024 : --budget >= 0); ++i) {
+        int &budget = tab_list ? tab_budget : frame_budget;
+        for (LONG i = 1; i <= count && --budget >= 0; ++i) {
             IDispatch *dispatch = nullptr;
             if (FAILED(item.node->get_accChild(child_id(i), &dispatch)) || !dispatch) continue;
             Accessible next;
@@ -204,14 +210,17 @@ struct Controls {
                 if (next.label().find("Address and search bar") != 0) continue;
                 address = next;
                 frame.url = address.label(true);
-                if (!buttons.empty()) site = buttons.front();
             } else if (toolbar && (role == ROLE_SYSTEM_PUSHBUTTON ||
                        role == ROLE_SYSTEM_BUTTONMENU || role == ROLE_SYSTEM_BUTTONDROPDOWN)) {
                 std::string name = next.label();
-                if (name == "Incognito" || name.find("Incognito (") == 0) frame.private_mode = true;
+                if (name == "Incognito" || name.find("Incognito (") == 0 ||
+                    name.find(" open Incognito windows") != std::string::npos)
+                    frame.private_mode = true;
                 if (name.find("View site information") == 0) site = next;
-                if (name == "Extensions" || name.find("Extensions,") == 0 ||
-                    name.find("Extensions\n") == 0) {
+                if (name == "Extensions" || name == "Extensions menu" ||
+                    name.find("Extensions,") == 0 ||
+                    name.find("Extensions allowed on this site") == 0 ||
+                    name.find("Extensions not allowed on this site") == 0) {
                     extensions = next;
                     actions = buttons;
                 }
@@ -231,7 +240,10 @@ struct Controls {
         frame.site = site.node != nullptr;
         frame.extensions = extensions.node != nullptr;
         frame.menu = address.node != nullptr;
-        for (auto &button : actions) frame.actions.push_back(button.label());
+        for (auto &button : actions) {
+            if (frame.actions.size() == 100) break;
+            frame.actions.push_back(button.label());
+        }
     }
 };
 
@@ -355,7 +367,8 @@ struct Viewport {
         while ((renderer = FindWindowExW(child, renderer, L"Chrome_RenderWidgetHostHWND", nullptr))) {
             RECT page{}, within{};
             if (owner(renderer) != browser || !(GetWindowLongW(renderer, GWL_STYLE) & WS_VISIBLE) ||
-                !GetWindowRect(renderer, &page) || !IntersectRect(&within, &page, &outer)) continue;
+                !GetWindowRect(renderer, &page) || page.top < outer.top ||
+                !IntersectRect(&within, &page, &outer)) continue;
             const auto pixels = int64_t(within.right - within.left) * (within.bottom - within.top);
             if (pixels > area && within.bottom > (outer.top + outer.bottom) / 2) {
                 area = pixels;

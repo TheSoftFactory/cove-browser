@@ -33,6 +33,8 @@ def check(exe, root, url, home=False):
     hits.clear()
     result = root / "CoveLabDesktop" / "result.txt"
     result.unlink(missing_ok=True)
+    trace = result.with_suffix(".trace")
+    trace.unlink(missing_ok=True)
     env = dict(os.environ, COVE_LAB_ROOT=str(root), COVE_TEST_DESKTOP="1")
     if home:
         env["COVE_TEST_HOME"] = "1"
@@ -53,6 +55,9 @@ def check(exe, root, url, home=False):
                         if "CoveDesk" in stage:
                             deadline = min(deadline, time.monotonic() + 45)
                 time.sleep(0.25)
+            if trace.exists():
+                for line in list(dict.fromkeys(trace.read_text().splitlines()))[-25:]:
+                    print(line, flush=True)
             if not result.exists() or result.read_text() != "PASS":
                 if result.exists():
                     print(result.read_text()[:350])

@@ -158,6 +158,33 @@ impl Panel {
         let Some(view) = &mut self.desktop else {
             return;
         };
+        if let Some((out, _)) = &view.check {
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(out.with_extension("trace"))
+            {
+                let _ = writeln!(
+                    log,
+                    "Host {} step {} bound {} connected {} attached {} inset {:?} rows {} menu {} ext {} actions {} marker {} live {} local {} private {}",
+                    self.id,
+                    view.step,
+                    view.bound != 0,
+                    self.win != 0,
+                    view.attached,
+                    view.inset,
+                    list(&self.browser["tabs"]).len(),
+                    self.browser["menu"],
+                    self.browser["extensions"],
+                    list(&self.browser["actions"]).len(),
+                    name(&self.browser["caption"]).contains("Cove-"),
+                    list(&self.data["tabs"]).len(),
+                    view.local,
+                    view.private
+                );
+            }
+        }
         if self.win == 0 || !view.attached || view.failed {
             return;
         }
