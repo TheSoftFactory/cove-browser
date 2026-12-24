@@ -37,11 +37,13 @@ Cove uses the first matching rule. Put your team’s **URL prefix** above the br
 
 For one-off links from other apps, turn on **Little Cove**. When no rule matches, the link opens in a separate pop-up window.
 
-![Air Traffic Control on Mac with the Little Cove switch, New rule button and incoming link tester](docs/images/link-rules.png)
+![Air Traffic Control sends a sample GitHub project link to the Work Space and Team profile while other GitHub links open in Personal](docs/images/link-rules.png)
 
 ## Spaces and Profiles
 
 Switch **Spaces** to change the tabs, folders and colors in your sidebar. Assign different **Profiles** to Work and Personal to stay signed in to two accounts on the same site.
+
+![Travel selected in Spaces with the Apricot theme, a Lake Como folder and three other Spaces named Personal, Work and Studio](docs/images/spaces.png)
 
 - **Favorites** follow you across Spaces. Keep mail and music one click away.
 - **Pinned tabs** return to their original page when you close them. Your calendar is always a click away, even after you’ve followed a meeting link.
@@ -50,15 +52,36 @@ Switch **Spaces** to change the tabs, folders and colors in your sidebar. Assign
 
 ## Peek and Split View
 
-Shift-click a link on Mac to **Peek** at a hotel while you read a travel guide. Press Escape to go back, or choose **Keep split** to see both pages side by side. You can also right-click a saved tab and choose **Open alongside current tab**.
+Shift-click a hotel link on Mac to **Peek** at the rooms without leaving your travel guide. Press Escape to dismiss the preview.
+
+![A Lake Como guide stays open on the left while Peek shows La Terrazza on the right, with Open tab and Keep split in the toolbar](docs/images/peek.png)
+
+Choose **Keep split** to stay in **Split View**. Browse room rates on the right while the guide stays open on the left. You can also right-click a saved tab and choose **Open alongside current tab**.
+
+![Split View shows the guide beside three room rates, with both tabs in the Travel sidebar](docs/images/split-view.png)
 
 ## Easels
 
-Turn your shortlist into a visual board. Add the current tab to an **Easel**, drag hotel cards next to nearby restaurants, jot down prices and sketch a route. Save the board in Cove or export it as a web page.
+Turn your shortlist into a visual board. Add the hotel tab to an **Easel**, note the price and sketch a route from the ferry to lunch. Save the board in Cove or export it as a web page.
+
+![An Easel for a weekend on Lake Como with four colorful cards and arrows connecting ferry, lunch, hotel and walking plans](docs/images/easel.png)
 
 ## Boosts and extensions
 
-**Boosts** let you restyle a site with your own CSS. Make the text larger on a favorite blog or narrow the reading column. You choose which site and profile get the change.
+Give a favorite site a look of its own with **Boosts**. This Boost uses custom CSS to give the same article a dark background, larger type and a narrower reading column.
+
+| Original article | With a Boost |
+| :---: | :---: |
+| ![The first ferry in a wide column with small text on white](docs/images/boost-off.png) | ![The first ferry with larger cream text in a narrow column on dark blue](docs/images/boost-on.png) |
+
+<details>
+<summary>See how to manage Boosts</summary>
+
+Open **Boosts** on the site you want to change. Choose **Edit CSS**, save your style and use the Cove toolbar icon to allow it on that site. You can switch each Boost on or off for the current profile.
+
+![The Boosts panel with site controls and the sample article’s style enabled for localhost](docs/images/boosts.png)
+
+</details>
 
 Pin compatible **Chrome extensions** to keep your everyday tools handy. Installation and update support vary by extension.
 
@@ -73,6 +96,6 @@ Choose **Import from Arc** on the Start Page. Pick your Markdown export and revi
 
 ## Try the preview
 
-[Choose your download](docs/install.md) for Apple silicon, Windows x64 or Linux x64. This tour shows Cove on Mac. [Features vary by platform](docs/install.md#what-to-expect). Use a test profile and keep your usual browser for sensitive accounts.
+[Choose your download](docs/install.md) for Apple silicon, Windows x64 or Linux x64. The screenshots show Cove on Mac with sample tabs and pages. [Features vary by platform](docs/install.md#what-to-expect). Use a test profile and keep your usual browser for sensitive accounts.
 
 [User guide](docs/README.md) · [Report a bug](https://github.com/TheSoftFactory/cove-browser/issues/new) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
