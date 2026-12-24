@@ -101,6 +101,9 @@ std::string quoted(const std::string &s, size_t limit) {
     if (s.size() > limit) return "\"\"";
     std::string result = "\"";
     for (unsigned char c : s) {
+        if (c == '\n') { result += "\\n"; continue; }
+        if (c == '\r') { result += "\\r"; continue; }
+        if (c == '\t') { result += "\\t"; continue; }
         if (c == '"' || c == '\\') result += '\\';
         result += static_cast<char>(c < 32 ? ' ' : c);
     }
@@ -170,7 +173,8 @@ int main(int argc, char **argv) {
             if (!line.empty() && line.front()=='@') {
                 Action action;
                 if (!parse_action(line,action)) return fail("invalid control command");
-                if (ready) view.perform(action);
+                if (action.op=="closeWindow") view.close_browser();
+                else if (ready) view.perform(action);
                 refresh=0;
             } else if (!geometry(line,bounds)) return fail("invalid viewport geometry");
             line.clear();

@@ -13,11 +13,13 @@ const windows=[
   {id:103,type:'popup',tabs:[]},
   {id:104,type:'normal',incognito:true,tabs:[{id:9,title:'private secret'}]}
 ];
+const listeners=[];
+let failOnce = false;
 const chrome={
-  runtime:{getURL:s=>'chrome-extension://local/'+s,onMessage:event,onStartup:event,onInstalled:event,connectNative:()=>({postMessage:m=>reports.push(m),onDisconnect:event,onMessage:event})},
+  runtime:{id:"local",getURL:s=>'chrome-extension://local/'+s,onMessage:{addListener:fn=>listeners.push(fn)},onStartup:event,onInstalled:event,connectNative:()=>({postMessage:m=>reports.push(m),onDisconnect:event,onMessage:event})},
   action:{onClicked:event}, alarms:{onAlarm:event}, commands:{onCommand:event},
   tabs:new Proxy({
-    create:async opts=>{const t={...opts,id:120+created.length};created.push(t);return t},
+    create:async opts=>{if(failOnce){failOnce=false;throw Error("busy")}const t={...opts,id:120+created.length};created.push(t);return t},
     get:async id=>created.find(t=>t.id===id),
     remove:async id=>removed.push(id),update:async id=>updates.push(id)
   },{get:(t,p)=>t[p]??event}),
@@ -35,13 +37,30 @@ assert.match(a.frame,/^[a-f0-9]{48}$/);
 assert.notEqual(a.frame,b.frame);
 assert.ok(!JSON.stringify(reports).includes('private secret'));
 const ack=(win,key)=>env.test.command({event:'browser',value:{op:'frameBound',win,key}});
+function current(index,options={}){
+    let reply;
+    for(const fn of listeners)fn({framePage:true},{id:"local",frameId:0,url:created[index].url,tab:created[index],...options},v=>reply=v);
+    return reply;
+}
+assert.equal(current(0),true);
+assert.equal(current(0,{frameId:1}),undefined);
+assert.equal(current(0,{url:"https://one.example/"}),undefined);
+assert.equal(current(0,{tab:created[1]}),false);
 await ack(101,b.frame);
 assert.equal(removed.length,0);
 await ack(101,a.frame);
 assert.deepEqual(removed,[120]);
 await ack(101,a.frame);
 assert.deepEqual(removed,[120]);
+assert.equal(current(0),false);
 created[1].url='https://user.example/';
 await ack(102,b.frame);
 assert.deepEqual(removed,[120], 'never close a tab that has navigated');
+windows.push({id:105,type:'normal',tabs:[]});
+failOnce=true;
+await new Promise(setImmediate);
+await env.test.refresh();
+await new Promise(setImmediate);
+await env.test.refresh();
+assert.equal(created.length,3,'retry if the tab strip was busy');
 console.log('Window identity, private isolation, stale replies and navigated tab protection passed');

@@ -168,11 +168,14 @@ impl Panel {
         #[cfg(not(target_os = "macos"))]
         if let Some(view) = &mut self.desktop {
             let caption = name(&self.browser["caption"]);
-            if view.bound == 0
-                && !view.private
+            if !view.private
                 && let Some((id, key)) = binding(windows, caption)
+                && (view.bound == 0 || view.bound == id)
+                && view.pairing != key
             {
+                view.pairing = key.into();
                 view.bound = id;
+                view.status = Some("Connecting the workspace…".into());
                 view.local = false;
                 self.win = id;
                 self.send(json!({"op":"frameBound","key":key}));

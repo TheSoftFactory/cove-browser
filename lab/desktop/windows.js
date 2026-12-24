@@ -2,7 +2,7 @@
 // through chrome.windows. Associate each regular browser by a one-use title
 // shown in a local extension tab, before revealing the underlying document.
 desktopFrames = (() => {
-    const states = new Map();
+    const states = new Map(), retries = new Map();
     const page = chrome.runtime.getURL('window.html') + '#';
     function marker(t) {
         return (t.pendingUrl || t.url || '').startsWith(page);
@@ -34,13 +34,30 @@ desktopFrames = (() => {
             state = {key, origin:w.tabs?.find(t=>t.active && !t.incognito)?.id};
             states.set(w.id,state);
             chrome.tabs.create({windowId:w.id,url:page+key,active:true}).then(t=>{
+                retries.delete(w.id);
                 state.tab=t.id;
                 setTimeout(()=>finish(w.id,key), 12000);
                 schedule();
-            }).catch(()=>{state.done=true;schedule()});
+            }).catch(()=>{
+                if (states.get(w.id)!==state) return;
+                const tries=(retries.get(w.id)||0)+1;
+                retries.set(w.id,tries);
+                if (tries<4) states.delete(w.id);
+                else state.done=true;
+                schedule();
+            });
         }
         return state.done ? {} : {frame:state.key};
     }
-    chrome.windows.onRemoved.addListener(id=>states.delete(id));
+    // A restored or duplicated marker is obsolete. Only the marker document
+    // itself can request this check. Never close an arbitrary tab by ID.
+    chrome.runtime.onMessage.addListener((m,sender,reply)=>{
+        if (!m?.framePage || sender.id!==chrome.runtime.id || sender.frameId!==0 ||
+            !sender.url?.startsWith(page) || !sender.tab || sender.tab.incognito) return;
+        const s=states.get(sender.tab.windowId);
+        reply(!!s && !s.done && sender.url===page+s.key &&
+            (s.tab==null || s.tab===sender.tab.id));
+    });
+    chrome.windows.onRemoved.addListener(id=>{states.delete(id);retries.delete(id)});
     return {offer, marker, finish};
 })();

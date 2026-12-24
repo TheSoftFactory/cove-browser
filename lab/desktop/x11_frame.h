@@ -269,7 +269,7 @@ struct FrameControls {
     bool incognito = false, diagnose = false;
 
     void trace(int depth, AtspiRole role, const Accessible &item) const {
-        if (!diagnose) return;
+        if (!diagnose || (role!=ATSPI_ROLE_TOOL_BAR && role!=ATSPI_ROLE_DOCUMENT_WEB)) return;
         AtspiRect r = rectangle(item);
         fprintf(stderr, "frame depth=%d role=%d rect=%d,%d,%d,%d\n",
                 depth, static_cast<int>(role), r.x, r.y, r.width, r.height);
@@ -280,6 +280,11 @@ struct FrameControls {
         bool after_address = !!address;
         std::vector<Accessible> buttons;
         children(bar, 128, [&](const Accessible &item, AtspiRole role) {
+            if (diagnose) {
+                std::string n = button(role)?label(item):"";
+                fprintf(stderr,"frame bar level=%d role=%d after=%d extensions=%d pin=%d\n",
+                    depth, int(role), int(!!address), int(n.rfind("Extensions",0)==0), int(n.rfind("Cove",0)==0));
+            }
             if (role == ATSPI_ROLE_ENTRY || role == ATSPI_ROLE_COMBO_BOX) {
                 if (!address && retain_result(atspi_accessible_get_text_iface(item.get()))) {
                     address = item;
@@ -304,13 +309,16 @@ struct FrameControls {
         // Chromium keeps user-pinned actions and its menu together in a
         // separate group after the address field. The menu is always last.
         if (after_address && depth && !extensions && !buttons.empty()) {
-            auto name = label(buttons.back());
-            if (name == "Extensions" || name == "Extensions menu" ||
-                name.rfind("Extensions allowed on this site", 0) == 0 ||
-                name.rfind("Extensions not allowed on this site", 0) == 0) {
-                extensions = buttons.back();
-                buttons.pop_back();
-                pins = std::move(buttons);
+            for (auto it=buttons.rbegin();it!=buttons.rend();++it) {
+                auto name = label(*it);
+                if (name == "Extensions" || name == "Extensions menu" ||
+                    name.rfind("Extensions,",0)==0 || name.rfind("Extensions\n",0)==0 ||
+                    name.rfind("Extensions allowed on this site", 0) == 0 ||
+                    name.rfind("Extensions not allowed on this site", 0) == 0) {
+                    extensions = *it;
+                    pins.assign(buttons.begin(),it.base()-1);
+                    break;
+                }
             }
         }
     }

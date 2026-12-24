@@ -49,6 +49,7 @@ pub(crate) enum Surface {
 pub(crate) enum Change {
     Layout([i32; 5]),
     Action(String, usize, String),
+    CloseWindow,
 }
 pub(crate) struct View {
     pub focus: gpui::FocusHandle,
@@ -62,6 +63,7 @@ pub(crate) struct View {
     pub step: u8,
     pub root: PathBuf,
     pub bound: u64,
+    pub pairing: String,
     pub local: bool,
     pub private: bool,
     pub inset: Option<i64>,
@@ -247,6 +249,7 @@ impl Launch {
             .arg(format!("--load-extension={}", extension.display()))
             .args(BROWSER_FLAGS)
             .arg("--force-renderer-accessibility")
+            .arg("--disable-background-mode")
             .arg("--lang=en-US")
             .stdin(Stdio::null())
             .stdout(Stdio::null());
@@ -354,6 +357,7 @@ impl Embed {
             while let Ok(change) = self.changes.recv_blocking() {
                 let result = match change {
                     Change::Layout([x, y, w, h, v]) => writeln!(input, "{x} {y} {w} {h} {v}"),
+                    Change::CloseWindow => writeln!(input, "@closeWindow 0 "),
                     Change::Action(op, index, text) => {
                         writeln!(input, "@{op} {index} {}", hex::encode(text))
                     }

@@ -161,7 +161,8 @@ struct Accessible {
         // Use the same representation for both the transmitted caption and
         // the later identity check. Action names can include a second line.
         if (!value) {
-            for (char &c : result) if (static_cast<unsigned char>(c) < 32) c = ' ';
+            for (char &c : result)
+                if (static_cast<unsigned char>(c) < 32 && c != '\n' && c != '\r') c = ' ';
         }
         return result;
     }
@@ -179,7 +180,7 @@ struct Controls {
     Accessible address, site, extensions, bar;
     std::vector<Accessible> actions, tabs;
     int frame_budget = 220, tab_budget = 1200;
-    bool saw_tabs = false, trace = false;
+    bool saw_tabs = false;
 
     void scan(const Accessible &item, int depth, bool toolbar, bool tab_list) {
         LONG count = 0;
@@ -194,7 +195,6 @@ struct Controls {
             dispatch->Release();
             if (!next.node) continue;
             LONG role = next.attribute(false);
-            if(trace) fprintf(stderr, "frame role=%ld depth=%d parent=%d index=%ld\n", role,depth,toolbar,i);
             if (tab_list && role == ROLE_SYSTEM_PAGETAB && tabs.size() < 1000) {
                 tabs.push_back(next);
                 frame.tabs.emplace_back(next.label(), (next.attribute(true) & STATE_SYSTEM_SELECTED) != 0);
@@ -235,8 +235,6 @@ struct Controls {
         wchar_t title[2048]{};
         int size = GetWindowTextW(window, title, 2048);
         frame.caption = utf8(title, size);
-        static int passes = 0;
-        trace = test_run() && ++passes == 5;
         Accessible root;
         if (SUCCEEDED(AccessibleObjectFromWindow(window, OBJID_CLIENT, IID_IAccessible,
                                                 reinterpret_cast<void **>(&root.node))) && root.node)
@@ -406,7 +404,6 @@ struct Viewport {
         if (controls.frame.inset>0) toolbar_top=controls.frame.inset;
         int top=document_top();
         controls.frame.inset=std::max(top,toolbar_top);
-        if (test_run()) fprintf(stderr,"frame renderer=%d toolbar=%d\n",top,toolbar_top);
         return std::move(controls.frame);
     }
 
@@ -472,12 +469,30 @@ struct Viewport {
         auto &field = controls.address;
         if (test_run()) fprintf(stderr,"frame address available=%d\n",int(!!field.node));
         if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
+        // MSAA focus delivery can follow the frame command. Focus only this
+        // browser's address control, then confirm its state before editing.
+        if (!(field.attribute(true) & STATE_SYSTEM_FOCUSED))
+            field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
+        for (int i=0;i<30 && !(field.attribute(true)&STATE_SYSTEM_FOCUSED);++i) {
+            if (!embedded() || GetForegroundWindow()!=parent) return;
+            Sleep(10);
+            pump();
+        }
+        if (test_run()) fprintf(stderr,"frame focused before edit=%d\n",int(!!(field.attribute(true)&STATE_SYSTEM_FOCUSED)));
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
         bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
+        if (changed && !(field.attribute(true)&STATE_SYSTEM_FOCUSED)) {
+            field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
+            for (int i=0;i<20 && !(field.attribute(true)&STATE_SYSTEM_FOCUSED);++i) {
+                if (!embedded() || GetForegroundWindow()!=parent) return;
+                Sleep(10);
+                pump();
+            }
+        }
         if (test_run()) fprintf(stderr,"frame edit=%d value=%d focus=%d\n", int(changed),int(field.label(true)==a.text),int(!!(field.attribute(true)&STATE_SYSTEM_FOCUSED)));
         // Only submit to the exact focused omnibox that accepted the value.
         // No desktop input events or clipboard changes are needed.
@@ -485,8 +500,7 @@ struct Viewport {
             !(field.attribute(true) & STATE_SYSTEM_FOCUSED) || !embedded() ||
             GetForegroundWindow() != parent) return;
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
-        if (SendMessageTimeoutW(child, WM_KEYDOWN, VK_RETURN, scan | 1,
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, nullptr) && embedded())
+        if (PostMessageW(child, WM_KEYDOWN, VK_RETURN, scan | 1) && embedded())
             PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
     }
 

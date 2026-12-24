@@ -186,6 +186,9 @@ impl Ui<'_, '_> {
             .text_color(rgb(MUTED))
             .overflow_hidden()
             .child(tool("search", "Find", json!({"op":"menu","id":7})))
+            .when(!cfg!(target_os = "macos") && roomy, |s| {
+                s.child(tool("little", "Full screen", json!({"op":"menu","id":12})))
+            })
             .when(p.win != 0 && roomy, |s| {
                 s.child(tool("little", "Peek", nav("peek", ""))).child(tool(
                     "boost",

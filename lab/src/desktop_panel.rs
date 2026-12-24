@@ -37,6 +37,14 @@ impl Panel {
             }
         })
         .detach();
+        let panel = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            // Keep the native parent alive until Chromium handles beforeunload
+            // and actually closes its child. A cancelled close keeps GPUI too.
+            panel
+                .update(cx, |panel, _| !panel.request_window_close())
+                .unwrap_or(true)
+        });
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |p, w, cx| {
             p.key_window = w.is_window_active();
@@ -55,6 +63,7 @@ impl Panel {
                 focus,
                 root,
                 bound: 0,
+                pairing: String::new(),
                 local: false,
                 private: false,
                 inset: None,
@@ -76,6 +85,11 @@ impl Panel {
             page: "tabs".into(),
             ..Default::default()
         }
+    }
+    fn request_window_close(&self) -> bool {
+        self.desktop.as_ref().is_some_and(|v| {
+            v.attached && !v.failed && v.geometry.try_send(Change::CloseWindow).is_ok()
+        })
     }
     fn launch_status(&self) -> Option<String> {
         let view = self.desktop.as_ref()?;
@@ -251,7 +265,7 @@ impl Panel {
                     .timer(std::time::Duration::from_millis(550))
                     .await;
                 let _ = std::fs::write(output, "PASS");
-                cx.update(|app| app.quit());
+                Self::finish_probe(cx);
             })
             .detach();
         }
@@ -274,6 +288,27 @@ impl Panel {
             6 => "forward",
             _ => "",
         };
+        if matches!(op, 9 | 10) {
+            let local = self.window_only();
+            let tabs: Vec<_> = if local {
+                list(&self.browser["tabs"]).iter().collect()
+            } else {
+                self.live()
+                    .iter()
+                    .filter(|t| t["win"] == self.win)
+                    .collect()
+            };
+            if let Some(at) = tabs.iter().position(|t| t["active"] == true) {
+                let index = (at + if op == 9 { tabs.len() - 1 } else { 1 }) % tabs.len();
+                if local {
+                    self.toolbar_action = Some(
+                        json!({"action":"activate","index":index,"label":tabs[index]["title"]}),
+                    );
+                } else {
+                    self.send(browser("select", tabs[index]));
+                }
+            }
+        }
         if op == 11 {
             self.width = if self.width > 0 { 0 } else { 250 };
         }
@@ -318,7 +353,11 @@ impl Panel {
                 ));
             }
         }
-        let active = !self.modal() && !self.home();
+        let connecting = self.desktop.as_ref().is_some_and(|v| {
+            !v.pairing.is_empty()
+                && name(&self.browser["caption"]).contains(&format!("Cove-{}", v.pairing))
+        });
+        let active = !self.modal() && !self.home() && !connecting;
         if let Some(view) = &mut self.desktop {
             let scale = window.scale_factor();
             let scaled = |x: i32| (x as f32 * scale).round() as i32;

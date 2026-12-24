@@ -1,5 +1,11 @@
 // Only active in the disposable loopback test created by desktop/smoke.py.
 impl Panel {
+    fn finish_probe(cx: &mut gpui::AsyncApp) {
+        let items = crate::WINDOWS.with_borrow(|m| m.values().copied().collect::<Vec<_>>());
+        for h in items {
+            let _ = h.update(cx, |p, _, _| p.request_window_close());
+        }
+    }
     fn check_windows(&self, output: std::path::PathBuf, url: String, cx: &mut Context<Self>) {
         use std::{fs, io::Write, time::Duration};
         let primary = (self.id, self.win);
@@ -77,7 +83,7 @@ impl Panel {
                 }
                 if stage==8 && first_ok {
                     let _=fs::write(&output,"PASS");
-                    cx.update(|app| app.quit());
+                    Self::finish_probe(cx);
                     return;
                 }
             }
