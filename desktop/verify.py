@@ -9,7 +9,8 @@ import tempfile
 import time
 
 ASSETS = {
-    # Keep manual verification available for the current public preview.
+    "Cove-Mac-arm64.zip": "chromium-mac-arm64",
+    # Earlier launchers used different filenames.
     "Cove-Lab-Linux-x64": "chromium-linux-x64",
     "Cove-Lab-Windows-x64.exe": "chromium-windows-x64",
     "Cove-Linux-x64": "chromium-linux-x64",
@@ -27,7 +28,9 @@ def verify(path, version):
     signed = json.loads(envelope.read_bytes())
     payload = bytes.fromhex(signed["payload"])
     signature = bytes.fromhex(signed["signature"])
-    public = bytes.fromhex(Path(__file__).with_name("update.pub").read_text().strip())
+    platform = "mac" if target == "chromium-mac-arm64" else "desktop"
+    public_key = Path(__file__).resolve().parents[1] / platform / "update.pub"
+    public = bytes.fromhex(public_key.read_text().strip())
     if len(public) != 32 or len(signature) != 64:
         raise SystemExit("Invalid public key or signature length")
     with tempfile.TemporaryDirectory() as temp:
@@ -44,7 +47,7 @@ def verify(path, version):
     if not -3600 <= time.time() - metadata["issued"] <= 180 * 86400:
         raise SystemExit("Expired release or incorrect clock")
     if not 0 < path.stat().st_size <= 512 * 1024 * 1024:
-        raise SystemExit("Unexpected executable size")
+        raise SystemExit("Unexpected package size")
     digest = hashlib.sha256()
     with path.open("rb") as exe:
         for block in iter(lambda: exe.read(65536), b""):

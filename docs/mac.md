@@ -87,6 +87,7 @@ Run these checks from the repository root. Use a fresh test directory and no per
 ```sh
 export COVE_APP="/absolute/path/output/Cove.app"
 sh tests/window.sh "$COVE_APP"
+COVE_TEST_FULLSCREEN_RESET=1 sh tests/window.sh "$COVE_APP"
 COVE_TEST_GESTURES=1 sh tests/window.sh "$COVE_APP"
 python3 -B tests/features.py "$COVE_APP"
 python3 -B tests/benchmark/tracking.py "$COVE_APP"
@@ -97,7 +98,7 @@ python3 tests/runtime.py "$COVE_APP" --ubol "/absolute/path/verified-uBOL"
 python3 tests/runtime.py "$COVE_APP" --idle 75
 ```
 
-The window test relinks a temporary copy. It opens regular and private windows, enters and exits macOS full screen twice, clicks an extension action and checks pointer coordinates against a local page. Leave the test windows in focus until it finishes. Set `COVE_TEST_ART` to a private output folder to save disposable window renders. That mode uses a software Chromium compositor so that the current-process capture includes the page. Ordinary tests use the default compositor. To check a real Keychain item on a test Mac, run `python3 tests/storage.py "$COVE_APP"` or supply two successive locally signed builds. This last check uses fresh browser profiles, the persistent Cove-specific item and a synthetic loopback cookie. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
+The window test relinks a temporary copy. It opens regular and private windows, enters and exits macOS full screen twice, clicks an extension action and checks pointer coordinates against a local page. Leave the test windows in focus until it finishes. Set `COVE_TEST_ART` to a private output folder to save disposable window renders. That mode uses a software Chromium compositor so that the current-process capture includes the page. Ordinary tests use the default compositor. The fullscreen reset test simulates a page or renderer retaining the full display width after the transition. Both regular and private windows must recover their correct size before the next click. To check a real Keychain item on a test Mac, run `python3 tests/storage.py "$COVE_APP"` or supply two successive locally signed builds. This last check uses fresh browser profiles, the persistent Cove-specific item and a synthetic loopback cookie. The extension fixture adds permissions only in its temporary profile. The ad request is mapped to loopback. Browser test logs disappear with the profile.
 
 Install the pinned Python dependency from `tests/benchmark/requirements-mac.txt` in a virtual environment. Use the matching checkout and application bundle for each trial.
 

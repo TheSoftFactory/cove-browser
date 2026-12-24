@@ -1,6 +1,11 @@
 name: Windows and Linux
 on:
   workflow_dispatch:
+    inputs:
+      verify_release:
+        description: Verify the published release
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -57,6 +62,27 @@ jobs:
             target/release
           key: browser-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
       - run: cargo test --release --locked
+      - name: Rehearse signed installation and check the live update feed
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          version=$(python -B tools/version.py)
+          case "$FILE" in
+            Cove-Windows-x64.exe) manifest=cove-chromium-windows-x64.json ;;
+            Cove-Linux-x64) manifest=cove-chromium-linux-x64.json ;;
+            *) exit 1 ;;
+          esac
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --dir published -p "$FILE" -p "$manifest"
+          unset GH_TOKEN
+          export COVE_RELEASE_DIR="$GITHUB_WORKSPACE/published"
+          for test in rehearsal public_channel; do
+            cargo test --release --locked --lib "updates::tests::$test" -- --ignored --exact | tee "$test.log"
+            grep -F "test updates::tests::$test ... ok" "$test.log"
+          done
       - name: Link and verify Windows release label
         if: runner.os == 'Windows'
         run: python -B desktop/windows_candidate.py

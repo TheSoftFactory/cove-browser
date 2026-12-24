@@ -28,6 +28,23 @@ static void clickTest(CoveSurface *s,CGFloat x,CGFloat top,NSEventModifierFlags 
             context:nil eventNumber:1 clickCount:1 pressure:1]];
     }
 }
+// Model AppKit resetting an immersive document after the resize notification.
+// The next click must reach the original viewport without another navigation.
+static void resetFullScreenDocument(CoveSurface *s){
+    if(!getenv("COVE_TEST_FULLSCREEN_RESET"))return;
+    for(NSView *v in s.documents.subviews){
+        if(v.hidden)continue;
+        // Check a full display on the private window and a renderer
+        // retaining the outgoing toolbar height on the regular window.
+        NSRect stale=s.browser.contentView.bounds;
+        if(s.isPrivate)v.frame=stale;
+        else stale.size.height-=88;
+        for(NSView *widget in v.subviews){
+            if([widget isKindOfClass:NSClassFromString(@"RenderWidgetHostViewCocoa")])widget.frame=stale;
+        }
+        fprintf(stderr,"COVE fullscreen reset private=%d\n",s.isPrivate);
+    }
+}
 static void checkFullScreen(CoveSurface *s){
     BOOL hidden=YES;
     for(NSTitlebarAccessoryViewController *c in s.browser.titlebarAccessoryViewControllers){
@@ -103,12 +120,12 @@ static void checkGestures(void){
         });
     }
 }
-static void proof(void){
-    if(getenv("COVE_TEST_GESTURES")){checkGestures();return;}
-    for(int delay=1;delay<=32;delay++){
-        // Give each macOS Space transition time to finish before dispatching
-        // input. An event during the animation can go to the former window.
-        const int seconds=delay+2*(delay>=18)+2*(delay>=23)+2*(delay>=27)+2*(delay>=29)+(delay>=30);
+// Schedule each step after the previous one. A busy Space transition can
+// coalesce absolute deadlines and send the click during the resize itself.
+static void proofStep(int delay){
+    if(delay<=32){
+        const int seconds=1+2*(delay==18 || delay==23 || delay==27 || delay==29)
+            +(delay==20 || delay==30);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             for(CoveSurface *s in surfaces.objectEnumerator){
                 if(!s.browser.visible || !s.panel)continue;
@@ -135,6 +152,7 @@ static void proof(void){
                         captureWindow(s.browser,24);
                         [s.browser toggleFullScreen:nil];
                         break;
+                    case 26:resetFullScreenDocument(s);break;
                     case 27:
                         captureWindow(s.browser,27);
                         checkFullScreen(s);
@@ -178,6 +196,7 @@ static void proof(void){
                     case 18:clickTest(s,80,229);break;
                     case 19:
                         captureWindow(s.browser,19);
+                        resetFullScreenDocument(s);
                         fprintf(stderr,"COVE privateRows=%lu switched=%d\n",
                             (unsigned long)[s.lastControls[@"tabs"]count],[s.lastControls[@"url"]hasSuffix:@"/typed-private"]);
                         break;
@@ -217,6 +236,11 @@ static void proof(void){
                 if(s.token==1 && delay==2)clickTest(s,60,s.panel.bounds.size.height-25);
                 if(s.token==1 && delay==4)clickTest(s,60,68);
             }
+            proofStep(delay+1);
         });
     }
+}
+static void proof(void){
+    if(getenv("COVE_TEST_GESTURES"))checkGestures();
+    else proofStep(1);
 }

@@ -33,11 +33,38 @@ extern "C" void AperitifCheckInitialized(void);
 @implementation CoveSurface
 @end
 
+static void fitDocument(CoveSurface *s);
+
 // The renderer uses window-relative bottom-left coordinates. Keep its input
-// views in a translated coordinate system and keep the page origin consistent with its clipped visual frame.
+// views in a translated coordinate system consistent with the clipped page.
 @interface CoveDocuments : NSView
+@property(nonatomic,weak) CoveSurface *surface;
+@property(nonatomic) BOOL pendingFit;
 @end
 @implementation CoveDocuments
+// Observe only this window's web documents. Chromium can reapply its
+// full-display frame after AppKit's last window resize notification.
+- (void)didAddSubview:(NSView *)view {
+    [super didAddSubview:view];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(documentChanged:)
+        name:NSViewFrameDidChangeNotification object:view];
+    view.postsFrameChangedNotifications=YES;
+}
+- (void)willRemoveSubview:(NSView *)view {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewFrameDidChangeNotification object:view];
+    [super willRemoveSubview:view];
+}
+- (void)documentChanged:(NSNotification *)note {
+    CoveSurface *s=self.surface;
+    if(!s || s.transition || s.resizing || self.pendingFit || !(s.browser.styleMask & NSWindowStyleMaskFullScreen))return;
+    NSView *doc=note.object;
+    if(NSWidth(doc.frame)!=NSWidth(s.browser.contentView.bounds))return;
+    self.pendingFit=YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        self.pendingFit=NO;
+        if(s.panel && s.ready && s.browser.visible)fitDocument(s);
+    });
+}
 - (NSView *)hitTest:(NSPoint)point {
     NSView *target=[super hitTest:point];
     return target==self ? nil : target;
@@ -108,20 +135,29 @@ static CGFloat documentInset(CoveSurface *s,const BrowserControls &bar){
     if(!full && bar.toolbar && measured<30)return -1;
     return ceil(measured);
 }
-// AppKit hands full-display bounds to the web view at the end of an
-// immersive transition. Only correct the full-display document. Split panes
-// and docked developer tools have their own layout.
+// During an immersive transition Chromium may apply the whole display
+// width to either the page or its renderer. The height can still exclude
+// one or both of the outgoing title bars. Only repair a single document.
+// Split panes and docked developer tools have their own layout.
 static void fitDocument(CoveSurface *s){
     if(s.transition || !(s.browser.styleMask & NSWindowStyleMaskFullScreen) || s.trim>0)return;
-    NSSize full=s.browser.contentView.bounds.size;
+    NSView *doc=nil;
     for(NSView *v in s.documents.subviews){
-        if(v.hidden || !NSEqualSizes(v.frame.size,full))continue;
-        NSRect target=s.documents.bounds;
-        v.frame=target;
-        for(NSView *widget in v.subviews){
-            if([widget isKindOfClass:NSClassFromString(@"RenderWidgetHostViewCocoa")] && NSEqualSizes(widget.frame.size,full)){
-                widget.frame=v.bounds;
-            }
+        if(v.hidden || NSIsEmptyRect(v.frame))continue;
+        if(doc)return;
+        doc=v;
+    }
+    if(!doc)return;
+    NSSize full=s.browser.contentView.bounds.size;
+    auto displaySized=[full](NSSize size){
+        // The outgoing tab strip and toolbar occupy up to 88 points.
+        return size.width==full.width && size.height>=full.height-88 && size.height<=full.height;
+    };
+    if(displaySized(doc.frame.size))doc.frame=s.documents.bounds;
+    if(!NSEqualSizes(doc.frame.size,s.documents.bounds.size))return;
+    for(NSView *widget in doc.subviews){
+        if(displaySized(widget.frame.size) && [widget isKindOfClass:NSClassFromString(@"RenderWidgetHostViewCocoa")]){
+            widget.frame=doc.bounds;
         }
     }
 }
@@ -160,6 +196,7 @@ static void layout(CoveSurface *s) {
     if(!NSEqualRects(s.documents.frame,page))s.documents.frame=page;
     NSPoint origin=NSMakePoint(0,NSHeight(area)-NSHeight(page));
     if(!NSEqualPoints(s.documents.bounds.origin,origin))[s.documents setBoundsOrigin:origin];
+    if(s.ready)fitDocument(s);
     expose(s);
     [s.panel.layer setNeedsDisplay];
     NSRect f=w.frame;
@@ -229,7 +266,9 @@ static void mount(NSWindow *w) {
     s.viewport.alphaValue=0;
     [s.viewport addSubview:s.page];
     s.page.alphaValue=1;
-    s.documents=[[CoveDocuments alloc]initWithFrame:s.page.bounds];
+    CoveDocuments *documents=[[CoveDocuments alloc]initWithFrame:s.page.bounds];
+    documents.surface=s;
+    s.documents=documents;
     [s.viewport addSubview:s.documents positioned:NSWindowAbove relativeTo:s.page];
     for(NSView *view in [s.page.subviews copy]){
         if([view isKindOfClass:NSClassFromString(@"WebContentsViewCocoa")])[s.documents addSubview:view];
@@ -310,6 +349,8 @@ static void observe(void){
                 BOOL check=damage;
                 if(now>=s.nextSync){
                     s.nextSync=now+(s.browser.keyWindow?0.20:1.0);
+                    // A renderer can change independently of its parent view.
+                    if(s.ready && s.browser.visible)fitDocument(s);
                     check=check || s.localRows || !s.ready || s.transition ||
                         now>=s.nextFrameCheck || !addressUnchanged(s) || pinsChanged(s,now);
                 }
@@ -318,7 +359,6 @@ static void observe(void){
                     bar.includeRows=s.isPrivate || !rendered_tabs(s.token);
                     readFrame(s.page,0,bar);
                     syncControls(s,bar);
-                    fitDocument(s);
                     CGFloat trim=documentInset(s,bar);
                     if((trim>=0)!=s.ready || (trim>=0 && trim!=s.trim)){
                         s.ready=NO;

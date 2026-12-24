@@ -15,12 +15,20 @@ from pathlib import Path
 from benchmark.fixture import fixture
 
 
+FIRST_CLICKS = {"/clicked/140/130/843/663", "/clicked/140/655/843/663"}
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
         self.server.hits.add(self.path)
+        if self.path.startswith("/clicked/") and FIRST_CLICKS <= self.server.hits:
+            self.server.first_clicks.set()
+        if self.path == "/wait-for-clicks":
+            # A timeout must still fail the coordinate assertions below.
+            self.server.first_clicks.wait(2)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -53,8 +61,9 @@ with (
     tempfile.TemporaryDirectory() as directory,
     http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) as site,
 ):
-    threading.Thread(target=site.serve_forever, daemon=True).start()
     site.hits = set()
+    site.first_clicks = threading.Event()
+    threading.Thread(target=site.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:" + str(site.server_port)
     tmp = Path(directory).resolve()
     contents = Path(sys.argv[1]).resolve() / "Contents"
@@ -132,7 +141,9 @@ chrome.runtime.onInstalled.addListener(async()=>{
     const b=await chrome.tabs.create({windowId:one.id,url:testBase+'/close',active:false});
     await wait(600);
     await chrome.tabs.remove(b.id);
-    await wait(800);
+    // Creating the second window can steal focus during the two pointer checks.
+    if(instrumented)await fetch(testBase+'/wait-for-clicks',{mode:'no-cors'});
+    else await wait(800);
     const two=await chrome.windows.create({type:'normal',url:testBase+'/second',width:1030,height:724,left:230,top:128});
     await wait(900);
     const extra=await chrome.tabs.create({windowId:two.id,url:testBase+'/extra'});
@@ -168,7 +179,7 @@ chrome.runtime.onInstalled.addListener(async()=>{
             stderr=out,
         )
         try:
-            for _ in range(535 if len(sys.argv) > 2 else 130):
+            for _ in range(700 if len(sys.argv) > 2 else 130):
                 if p.poll() is not None:
                     break
                 time.sleep(0.1)
@@ -244,8 +255,7 @@ chrome.runtime.onInstalled.addListener(async()=>{
         assert len({row[0] for row in windows}) >= 3
         assert any(row[0] == 2 and row[3] > 0 for row in windows)
         assert all(row[3] == 0 for row in windows if row[0] == 3)
-        assert "/clicked/140/130/843/663" in site.hits
-        assert "/clicked/140/655/843/663" in site.hits
+        assert FIRST_CLICKS <= site.hits, FIRST_CLICKS - site.hits
         assert "COVE chrome 87 visible=1" in lines
         assert {"/typed-private", "/typed-private-tab", "/pinned-action"} <= site.hits
         narrow = next(s for s in lines if s.startswith("COVE narrow "))
@@ -269,6 +279,9 @@ chrome.runtime.onInstalled.addListener(async()=>{
             modes.add((private, inset))
             assert f"/clicked/150/{height - 23}/{width}/{height}" in site.hits
         assert modes == {(1, 250), (0, 0)}
+        if os.environ.get("COVE_TEST_FULLSCREEN_RESET"):
+            for private in (0, 1):
+                assert f"COVE fullscreen reset private={private}" in lines
 
         assert any(
             line.startswith("COVE font .SystemUIFont")
