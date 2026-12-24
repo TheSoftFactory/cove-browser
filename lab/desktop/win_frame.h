@@ -359,6 +359,7 @@ struct Viewport {
                                WS_CLIPSIBLINGS, 0, 0, 1, 1, parent, nullptr, wc.hInstance, nullptr);
         if (!clip || !crop(clip, {})) return false;
         const bool minimized = IsIconic(child);
+        const bool activating = GetForegroundWindow()==child;
         LONG style = GetWindowLongW(child, GWL_STYLE);
         style &= ~(WS_POPUP | WS_OVERLAPPEDWINDOW | WS_MAXIMIZE | WS_MINIMIZE);
         style |= WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
@@ -373,6 +374,8 @@ struct Viewport {
         if (minimized) ShowWindow(child, SW_SHOWNOACTIVATE);
         if (!SetWindowRgn(child, nullptr, TRUE)) return false;
         ShowWindow(clip, SW_SHOWNA);
+        if (activating && (GetForegroundWindow()==child || !GetForegroundWindow()))
+            SetForegroundWindow(parent);
         changes = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
                                   nullptr, changed, browser, GetWindowThreadProcessId(child, nullptr),
                                   WINEVENT_OUTOFCONTEXT);
@@ -406,6 +409,8 @@ struct Viewport {
                 !IntersectRect(&within, &page, &outer)) continue;
             const auto pixels = int64_t(within.right - within.left) * (within.bottom - within.top);
             if (pixels > area && within.bottom > (outer.top + outer.bottom) / 2) {
+                if (within.top==outer.top && (within.bottom<outer.bottom-1 ||
+                    within.right<outer.right-1 || within.left>outer.left+1)) continue;
                 area = pixels;
                 top = within.top - outer.top;
             }
@@ -467,7 +472,7 @@ struct Viewport {
                 std::max(document_top(),toolbar_top) != top) return true;
         }
         RECT desired{}, current{};
-        bool show = b.visible && top > 0;
+        bool show = b.visible && top >= 0;
         if (show) desired = {0, 0, b.width, b.height};
         if (GetWindowRgnBox(clip, &current) == ERROR || !EqualRect(&current, &desired)) {
             if (!crop(clip, desired)) return false;

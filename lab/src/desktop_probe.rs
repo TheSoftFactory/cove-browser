@@ -51,11 +51,26 @@ impl DesktopCheck {
         let rows = list(&p.browser["tabs"]);
         let actions = list(&p.browser["actions"]);
         let private = v.private && p.win == 0 && v.bound == 0;
-        let ready = v.attached
-            && v.inset.is_some_and(|n| n > 0)
-            && !v.failed
-            && v.status.is_none()
-            && p.width > 0;
+        let ready =
+            v.attached && v.inset.is_some() && !v.failed && v.status.is_none() && p.width > 0;
+        // A real user activates the target window before typing. Do the
+        // same for this isolated test rather than directing keys to a
+        // background browser surface.
+        if !w.is_window_active()
+            && (private
+                && matches!(
+                    self.stage,
+                    Stage::Private
+                        | Stage::PrivateEnter
+                        | Stage::PrivateLeave
+                        | Stage::PrivateExtensions
+                        | Stage::Edit
+                )
+                || v.local && !private && self.stage == Stage::Popup
+                || (p.id, p.win) == self.primary && self.stage == Stage::ExtensionPanel)
+        {
+            w.activate_window();
+        }
         let full = w.is_fullscreen();
         let address = !p.address().0.is_empty();
         let caption = name(&p.browser["caption"]);
@@ -157,7 +172,9 @@ impl DesktopCheck {
                 p.act(nav("address", ""), cx);
                 self.stage = Stage::Edit;
             }
-            Stage::Edit if private && p.form.is_some() => {
+            Stage::Edit
+                if private && p.form.is_some() && (!cfg!(windows) || w.is_window_active()) =>
+            {
                 p.key(&self.url.replace("/next", "/isolated"), 32, cx);
                 p.key("\r", 0, cx);
                 self.stage = Stage::Navigate;

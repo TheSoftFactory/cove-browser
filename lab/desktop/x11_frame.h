@@ -266,7 +266,7 @@ struct FrameControls {
     std::vector<Accessible> pins, tabs;
     AtspiRect frame{};
     int document = -1, toolbar = -1, budget = 200;
-    bool incognito = false;
+    bool incognito = false, edge_document = false;
 
     void read_bar(const Accessible &bar, int depth) {
         if (depth > 5 || --budget < 0) return;
@@ -324,6 +324,8 @@ struct FrameControls {
         children(node, 128, [&](const Accessible &item, AtspiRole role) {
             if (role == ATSPI_ROLE_DOCUMENT_WEB || role == ATSPI_ROLE_DOCUMENT_FRAME) {
                 AtspiRect r = rectangle(item);
+                if (r.width >= frame.width-2 && r.height>=frame.height-2 &&
+                    r.y==frame.y && std::abs(r.x-frame.x)<=1) edge_document=true;
                 if (r.width > frame.width / 2 && r.height > 0 && r.y >= frame.y &&
                     r.y < frame.y + frame.height / 2)
                     document = std::max(document, r.y - frame.y);
@@ -447,13 +449,13 @@ struct Viewport : XConnection {
         if (!embedded() || !XGetWindowAttributes(display, clip, &outer) ||
             !XGetWindowAttributes(display, child, &inner)) return false;
         // Keep the clip closed until there is a trusted upper boundary.
-        bool visible = b.visible && inset > 0;
+        bool visible = b.visible && inset >= 0;
         if (!visible && shown) {
             focus(child, parent);
             XShapeCombineRectangles(display, clip, ShapeBounding, 0, 0, nullptr, 0, ShapeSet, Unsorted);
             shown = false;
         }
-        if (inset <= 0) return true;
+        if (inset < 0) return true;
         if (outer.x != b.x || outer.y != b.y || outer.width != b.width || outer.height != b.height)
             XMoveResizeWindow(display, clip, b.x, b.y, b.width, b.height);
         if (inner.x || inner.y != -inset || inner.width != b.width ||
@@ -532,11 +534,16 @@ struct Viewport : XConnection {
         }
         if (getenv("COVE_TEST_DESKTOP")) {
             char text[160];
-            snprintf(text,sizeof(text),"doc=%d bar=%d field=%d+%d frame=%d,%d xid=%d,%d",
+            snprintf(text,sizeof(text),"doc=%d bar=%d field=%d+%d frame=%d,%d xid=%d,%d edge=%d",
                 bar.document,bar.toolbar,field.y-bar.frame.y,field.height,
-                bar.frame.width,bar.frame.height,attr.width,attr.height);
+                bar.frame.width,bar.frame.height,attr.width,attr.height,int(bar.edge_document));
             result.signal=text;
         }
+        // A borderless popup has an actual document at y=0. Require a
+        // measured full-size document and hidden toolbar, never infer this
+        // from missing accessibility information.
+        if (inset<0 && bar.edge_document && bar.toolbar<0 && !field.height &&
+            bar.frame.width==attr.width && bar.frame.height==attr.height) inset=0;
         if (top > 0 && top < bar.frame.height / 2 &&
             std::abs(int64_t(bar.frame.width) * attr.height -
                      int64_t(bar.frame.height) * attr.width) <= attr.width + attr.height)
@@ -633,7 +640,7 @@ struct Viewport : XConnection {
     }
 
     void perform(const Action &a) {
-        if (inset <= 0) return;
+        if (inset < 0) return;
         struct RestoreFocus {
             const Viewport &view;
             ~RestoreFocus() {
