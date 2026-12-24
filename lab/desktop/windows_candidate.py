@@ -43,8 +43,10 @@ def group(raw):
             flags = struct.unpack_from("<I", raw, i + 36)[0]
             if flags & 0xE0000060 != 0x40000040 or raw[i + 32:i + 34] != b"\0\0":
                 continue
-            literal = raw[obj + offset:obj + offset + n].rstrip(b"\0")
-            if literal[-4:].lower() == SUFFIX and literal.isascii():
+            # Rust string slices have an exact length. Leave C strings and
+            # binary tables in the original library order.
+            literal = raw[obj + offset:obj + offset + n]
+            if literal[-4:].lower() == SUFFIX and literal.isascii() and b"\0" not in literal:
                 offsets.append(i)
     if not offsets:
         return None
