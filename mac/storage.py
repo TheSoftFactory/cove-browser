@@ -1,6 +1,7 @@
 """Give the host its own Keychain service. Never edit the upstream framework."""
 
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -27,5 +28,15 @@ if __name__ == "__main__":
             / "Chromium Framework.framework/Versions/Current/Chromium Framework"
         ).read_bytes()
     )
+    # Re-signing an identical image changes its signature bytes. A release
+    # may reuse only the reviewed, already signed copy of this exact image.
+    if pinned := os.getenv("COVE_PINNED_HOST"):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+        from publication import ENGINE, ENGINE_BYTES
+
+        signed = Path(pinned).read_bytes()
+        if hashlib.sha256(signed).hexdigest() != ENGINE_BYTES[ENGINE + "CoveEngine.dylib"]:
+            raise SystemExit("Unreviewed signed host")
+        data = signed
     with (framework / "CoveEngine.dylib").open("xb") as host:
         host.write(data)

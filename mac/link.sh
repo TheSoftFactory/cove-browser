@@ -2,7 +2,8 @@
 set -eu
 target="${CARGO_TARGET_DIR:-target}"
 framework="$1/Frameworks/Chromium Framework.framework/Versions/Current"
-clang++ -std=c++17 -fobjc-arc -fblocks -O2 -I "$target/cxxbridge" "${@:2}" mac/main.mm \
+# Omit the Mach-O debug map, which records absolute object and archive paths.
+clang++ -std=c++17 -fobjc-arc -fblocks -O2 -Wl,-S -I "$target/cxxbridge" "${@:2}" mac/main.mm \
     "$framework/Libraries/libaperitif.dylib" "$framework/Chromium Framework" \
     "$target/release/libcove_appkit.a" -framework ApplicationServices -framework CoreVideo \
     -framework Carbon -framework Cocoa -framework Security -framework UserNotifications \

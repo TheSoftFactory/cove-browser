@@ -13,6 +13,7 @@ test test-chromium: version
 	cargo test --release --workspace --locked
 	node tests/panel.mjs
 	node desktop/windows.test.mjs
+	python3 -B desktop/test_windows_candidate.py
 	node --check tests/features.mjs
 	python3 -B -m unittest discover -s tests/benchmark
 	python3 -B tests/benchmark/endurance_checks.py

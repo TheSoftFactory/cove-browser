@@ -32,7 +32,7 @@ for bundle in "$app" "$app/Contents/Helpers/Chromium.app"; do
     test "$(plutil -extract CFBundleName raw "$bundle/Contents/Info.plist")" = Cove
 done
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(python3 -B tools/version.py)"
-python3 -B mac/verify_host.py "$app"
+python3 -B tools/publication.py files "$app/Contents/MacOS/cove" "$app/Contents/Helpers/Chromium.app/Contents/MacOS/Chromium"
 python3 -B tests/migration.py "$app/Contents/MacOS/cove"
 python3 -B tests/features.py "$app"
 python3 -B tests/benchmark/tracking.py "$app"

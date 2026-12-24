@@ -13,7 +13,7 @@ Use the [user guide](README.md) for the public preview. This page covers develop
 | Routing | The outer app declares HTTP and HTTPS support. Incoming macOS web events use the first matching rule in a regular window, including Peek and Little Cove. Sender names are best effort. Cove never changes the default browser. Direct command-line launches with `--from=Mail` choose a profile, reject mixed profiles and open regular tabs. |
 | Editing | The command bar, forms and test-link fields share a GPUI editor. Click or drag, double-click a word, triple-click the field, extend with Shift, move or delete by word with Option, or use ⌘Z and ⇧⌘Z. A per-window AppKit input context supplies marked text and commits. Pairing fields have no clipboard export or undo history. Website editors stay with Chromium. |
 | Security | Chromium owns site information, permission prompts, authentication, extension popups, the pin menu, settings and downloads. GPUI displays the origin and an editable address. A displayed scheme alone does not establish a page’s trustworthiness. Check site information before sharing data. Only official packages with the update marker check GitHub. Clearing the workspace archive leaves browser data in place. New links are stored in plain text locally. Login callback filtering is best effort. |
-| Platforms | The Mac host requires Apple silicon. [Windows and Linux previews](../desktop/README.md) have their own requirements, limitations and update channel. |
+| Platforms | The Mac host requires Apple silicon. [Windows and Linux](../desktop/README.md) share the release version and have their own requirements and signing key. |
 
 ## Third-party tracking scripts
 
@@ -65,7 +65,7 @@ Official packages contact GitHub for updates. Cove includes no analytics service
 
 ## Build
 
-Use an Apple silicon Mac with macOS 14 or later, the command line developer tools and current stable Rust. The GPUI platform crate uses runtime Metal shaders. Run from the repository root. The following expects the upstream arm64 disk image and a fresh output folder. Mount the verified image and copy Chromium.app to a staging folder first. Preserve its original signature.
+Use an Apple silicon Mac with macOS 14 or later, the command line developer tools and current stable Rust. The GPUI platform crate uses runtime Metal shaders. Run from the repository root. The following expects the upstream arm64 disk image and a fresh output folder. Mount the verified image read-only. Copy Chromium.app with `ditto --norsrc` to a fresh staging folder to avoid carrying Finder metadata into signature verification. The [Mac workflow](../mac/ci.sh) shows the full sequence.
 
 ```sh
 echo 'fa9340288e7609d1d345ac5a35482aef088353e3fd5845c9fc708f92ffda7ee8  ungoogled-chromium_159.0.8154.112-1.1_arm64-macos.dmg' | shasum -a 256 -c -

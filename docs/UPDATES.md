@@ -27,6 +27,10 @@ The [Mac updater](../src/updates.rs) and [desktop updater](../src/desktop_update
 4. Verify each final package with the matching updater and inspect a fresh extraction. Run `python3 -B tools/publication.py files` on the release directory and the release notes. Only the exact reviewed path and digest combinations qualify for the upstream binary exception.
 5. Create a single draft for the matching `vX.Y.Z` tag, including all three packages, three signed manifests and combined checksums. Publish as a preview only after review. Never reuse a version with different signed bytes. Verify each public feed after publication.
 
+### Mac host verification
+
+Signing a framework copy again changes its bytes. For an unchanged engine, set `COVE_PINNED_HOST` to the absolute path of the previously reviewed signed `CoveEngine.dylib` before packaging. The build checks its exact digest against [the publication policy](../tools/publication.py), validates its signature and compares the executable content with the verified framework and expected storage label. Without that variable, local builds sign a fresh copy. A new engine or signature requires an independent review of the exact bytes before publication.
+
 ### Signing commands
 
 From the repository root, with `OUT` and `PRIVATE` set to absolute directories and the private signing tools prepared, run these steps on the publishing Mac. The same desktop key signs each target separately.

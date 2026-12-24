@@ -39,7 +39,9 @@ plutil -remove CFBundleIconName "$inner/Info.plist"
 plutil -replace CFBundleIconFile -string Cove.icns "$inner/Info.plist"
 cp packaging/Cove.icns "$inner/Resources"
 python3 -B mac/storage.py "$inner"
-sign_cove --identifier org.covebrowser.lab.storage "$inner/Frameworks/CoveEngine.dylib"
+if [ -z "${COVE_PINNED_HOST:-}" ]; then
+    sign_cove --identifier org.covebrowser.lab.storage "$inner/Frameworks/CoveEngine.dylib"
+fi
 bash mac/link.sh "$inner"
 sign_cove "$native"
 cp packaging/Cove.icns "$app/Resources"
@@ -53,7 +55,7 @@ if [ "${COVE_CHROMIUM_UPDATES:-0}" = 1 ]; then
     touch "$app/Resources/chromium-updates"
 fi
 sign_cove --options runtime "$bundle"
-codesign --verify --deep --strict "$bundle"
+python3 -B mac/verify_host.py "$bundle"
 test ! -e "$out/Cove.app" || { echo 'Choose a new output directory' >&2; exit 1; }
 mv "$bundle" "$out/"
 rmdir "$stage"

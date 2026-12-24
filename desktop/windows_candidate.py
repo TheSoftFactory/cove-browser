@@ -46,13 +46,19 @@ def group(raw):
             # Rust string slices have an exact length. Leave C strings and
             # binary tables in the original library order.
             literal = raw[obj + offset:obj + offset + n]
-            if literal[-4:].lower() == SUFFIX and literal.isascii() and b"\0" not in literal:
-                offsets.append(i)
+            if not literal.isascii() or b"\0" in literal:
+                continue
+            if literal[-4:].lower() == SUFFIX:
+                offsets.append((i, b".rdata$D"))
+            elif literal.startswith(b"internal error: entered unreachable code: "):
+                # Follow the short diagnostics with the longer panic messages.
+                # Otherwise the last short one can still abut a pointer table.
+                offsets.append((i, b".rdata$E"))
     if not offsets:
         return None
     copy = bytearray(raw)
-    for i in offsets:
-        copy[i:i + 8] = b".rdata$D"
+    for i, section in offsets:
+        copy[i:i + 8] = section
     return copy
 
 
