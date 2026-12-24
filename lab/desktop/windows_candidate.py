@@ -15,12 +15,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-MESSAGES = (b"internal error: entered unreachable code", b"unknown_code")
+# Include diagnostics ending in e.g. "decode" as well as runtime panic text.
+SUFFIX = b"code"
 
 
 def group(raw):
     """Change only the eight-byte section name of an exact COFF constant."""
-    if not raw.startswith(b"!<arch>\n") or not any(m in raw for m in MESSAGES):
+    if not raw.startswith(b"!<arch>\n") or SUFFIX not in raw.lower():
         return None
     offsets = []
     pos = 8
@@ -37,12 +38,13 @@ def group(raw):
             if raw[i:i + 8] != b".rdata\0\0":
                 continue
             n, offset = struct.unpack_from("<II", raw, i + 16)
-            if n not in (12, 40) or offset + n > size:
+            if not 4 <= n <= 65536 or offset + n > size:
                 continue
             flags = struct.unpack_from("<I", raw, i + 36)[0]
             if flags & 0xE0000060 != 0x40000040 or raw[i + 32:i + 34] != b"\0\0":
                 continue
-            if raw[obj + offset:obj + offset + n] in MESSAGES:
+            literal = raw[obj + offset:obj + offset + n].rstrip(b"\0")
+            if literal[-4:].lower() == SUFFIX and literal.isascii():
                 offsets.append(i)
     if not offsets:
         return None
@@ -83,7 +85,6 @@ def link(args):
         return "@" + str(result)
 
     options = [argument(arg) for arg in args]
-    print("Grouped static diagnostics from", len(copies), "archives", flush=True)
     if not copies:
         raise SystemExit("No Rust diagnostics found")
     exe = Path(os.environ["COVE_MSVC_LINK"])
@@ -93,6 +94,7 @@ def link(args):
         for line in setup.decode("mbcs").splitlines():
             if line.upper().startswith("LIB="):
                 os.environ["LIB"] = line[4:]
+    (temp / "count.txt").write_text(str(len(copies)))
     return subprocess.call([exe, *options])
 
 
@@ -115,6 +117,7 @@ def main():
                    COVE_BUILD_PYTHON=sys.executable, COVE_BUILD_SCRIPT=str(Path(__file__).resolve()))
         subprocess.run(["cargo", "rustc", "--release", "--locked", "--bin", "cove-lab", "--",
                         "-C", f"linker={shim}", "-C", "linker-flavor=msvc"], env=env, check=True)
+        print("Grouped static diagnostics from", (Path(tmp) / "count.txt").read_text(), "archives")
         if revision.encode() not in Path("target/release/cove-lab.exe").read_bytes():
             raise SystemExit("Missing revision in final launcher")
 
