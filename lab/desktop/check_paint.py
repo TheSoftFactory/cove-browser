@@ -6,9 +6,9 @@ a screenshot, a page title, typed input, or the colors of other windows.
 import ctypes as c
 import sys
 
-COLORS = {"next": 0x288C72, "private": 0x9346CB, "isolated": 0xB76328}
+COLORS = {"next": 0x288C72, "private": 0x9346CB, "isolated": 0xB76328, "popup": 0x356DC5}
 CASES = {"regular": "next", "private": "private", "fullscreen": "private",
-         "restored": "isolated"}
+         "restored": "isolated", "popup": "popup"}
 
 
 def function(lib, name, result, *args):

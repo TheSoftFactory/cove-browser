@@ -14,6 +14,8 @@ enum Stage {
     PrivateExtensions,
     Edit,
     Navigate,
+    OpenPopup,
+    Popup,
     Complete,
 }
 struct DesktopCheck {
@@ -93,6 +95,10 @@ impl DesktopCheck {
                         self.stage = Stage::Callback;
                     }
                 }
+                Stage::OpenPopup if self.first_ok => {
+                    p.send(json!({"op":"navigate","mode":"little","text":self.url.replace("/next","/popup")}));
+                    self.stage = Stage::Popup;
+                }
                 Stage::Callback if p.page == "tools" => {
                     p.act(page("tabs"), cx);
                     p.send(browser("window", p.here()));
@@ -157,6 +163,19 @@ impl DesktopCheck {
                     && !p.modal() =>
             {
                 if !self.sample("restored", w, v.previous) {
+                    return;
+                }
+                self.stage = Stage::OpenPopup;
+            }
+            Stage::Popup
+                if !private
+                    && v.local
+                    && p.win == 0
+                    && address
+                    && caption.contains("Cove popup check")
+                    && v.previous[4] == 1 =>
+            {
+                if !self.sample("popup", w, v.previous) {
                     return;
                 }
                 self.stage = Stage::Complete;

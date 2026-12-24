@@ -266,25 +266,13 @@ struct FrameControls {
     std::vector<Accessible> pins, tabs;
     AtspiRect frame{};
     int document = -1, toolbar = -1, budget = 200;
-    bool incognito = false, diagnose = false;
-
-    void trace(int depth, AtspiRole role, const Accessible &item) const {
-        if (!diagnose || (role!=ATSPI_ROLE_TOOL_BAR && role!=ATSPI_ROLE_DOCUMENT_WEB)) return;
-        AtspiRect r = rectangle(item);
-        fprintf(stderr, "frame depth=%d role=%d rect=%d,%d,%d,%d\n",
-                depth, static_cast<int>(role), r.x, r.y, r.width, r.height);
-    }
+    bool incognito = false;
 
     void read_bar(const Accessible &bar, int depth) {
         if (depth > 5 || --budget < 0) return;
         bool after_address = !!address;
         std::vector<Accessible> buttons;
         children(bar, 128, [&](const Accessible &item, AtspiRole role) {
-            if (diagnose) {
-                std::string n = button(role)?label(item):"";
-                fprintf(stderr,"frame bar level=%d role=%d after=%d extensions=%d pin=%d\n",
-                    depth, int(role), int(!!address), int(n.rfind("Extensions",0)==0), int(n.rfind("Cove",0)==0));
-            }
             if (role == ATSPI_ROLE_ENTRY || role == ATSPI_ROLE_COMBO_BOX) {
                 if (!address && retain_result(atspi_accessible_get_text_iface(item.get()))) {
                     address = item;
@@ -302,7 +290,7 @@ struct FrameControls {
                     menu = item;
                 }
                 if (buttons.size() <= 100) buttons.push_back(item);
-            } else if (group(role)) {
+            } else if (group(role) && !extensions) {
                 read_bar(item, depth + 1);
             }
         });
@@ -334,7 +322,6 @@ struct FrameControls {
     void read(const Accessible &node, int depth = 0) {
         if (depth > 16 || --budget < 0) return;
         children(node, 128, [&](const Accessible &item, AtspiRole role) {
-            trace(depth + 1, role, item);
             if (role == ATSPI_ROLE_DOCUMENT_WEB || role == ATSPI_ROLE_DOCUMENT_FRAME) {
                 AtspiRect r = rectangle(item);
                 if (r.width > frame.width / 2 && r.height > 0 && r.y >= frame.y &&
@@ -361,7 +348,6 @@ struct Viewport : XConnection {
     int inset = -1;
     bool private_mode = false;
     bool accessibility = false, was_focused = false, shown = false;
-    int missing = 0;
 
     bool select_window(uintptr_t handle) {
         if (!parent || !handle || handle > UINT32_MAX || !candidate(handle)) return false;
@@ -480,27 +466,17 @@ struct Viewport : XConnection {
                outer.map_state != IsUnmapped;
     }
 
-    bool bind(const XWindowAttributes &attr, bool diagnose) {
-        if (diagnose) fprintf(stderr,"frame binding\n");
+    bool bind(const XWindowAttributes &attr) {
         if (frame) return !state(frame, ATSPI_STATE_DEFUNCT);
         auto desktop = retain_result(atspi_get_desktop(0));
-        if (diagnose) fprintf(stderr,"frame desktop=%d\n",int(bool(desktop)));
         if (!desktop) return false;
         int candidates = 0;
         Accessible match;
-        if (diagnose) fprintf(stderr, "frame apps=%d window=%d,%d\n",
-                              atspi_accessible_get_child_count(desktop.get(), nullptr),
-                              attr.width, attr.height);
         children(desktop, 512, [&](const Accessible &app, AtspiRole) {
-            if (diagnose) fprintf(stderr,"frame checking app\n");
             if (atspi_accessible_get_process_id(app.get(), nullptr) != static_cast<unsigned>(browser))
                 return;
-            if (diagnose) fprintf(stderr,"frame checking windows\n");
             children(app, 256, [&](const Accessible &item, AtspiRole role) {
                 auto r = rectangle(item);
-                if (diagnose)
-                    fprintf(stderr, "frame root role=%d rect=%d,%d,%d,%d\n",
-                            static_cast<int>(role), r.x, r.y, r.width, r.height);
                 if (role != ATSPI_ROLE_FRAME && role != ATSPI_ROLE_WINDOW) return;
                 if (r.width < 64 || r.height < 48) return;
                 // Use the aspect ratio as a check across physical and logical coordinates.
@@ -533,19 +509,10 @@ struct Viewport : XConnection {
         result.caption = title(child);
         result.private_mode = private_mode;
         result.inset = inset;
-        // Disposable smoke profiles can report one numerical snapshot if
-        // measurement stalls. Labels, addresses and page contents stay private.
-        if (inset < 0 && (++missing <= 2 || missing == 10)) {
-            const char *root_path = g_getenv("COVE_LAB_ROOT");
-            bar.diagnose = root_path && *root_path &&
-                           g_strcmp0(g_getenv("COVE_TEST_DESKTOP"), "1") == 0;
-            if (bar.diagnose) fprintf(stderr, "frame bridge=%d\n", int(accessibility));
-        }
         if (!accessibility) return result;
         for (int i = 0; i < 16 && g_main_context_iteration(nullptr, FALSE); ++i) {}
-        if (bar.diagnose) fprintf(stderr,"frame events done\n");
         XWindowAttributes attr{};
-        if (!XGetWindowAttributes(display, child, &attr) || !bind(attr, bar.diagnose)) return result;
+        if (!XGetWindowAttributes(display, child, &attr) || !bind(attr)) return result;
         bar.frame = rectangle(frame);
         if (bar.frame.width <= 0 || bar.frame.height <= 0) return result;
         bar.read(frame);
@@ -694,7 +661,6 @@ struct Viewport : XConnection {
 
     void close_browser() const {
         if (!child || !owned(child, browser)) return;
-        if (test_run()) fprintf(stderr,"frame requesting close\n");
         if (active() && key(XK_w,ControlMask|ShiftMask)) return;
         XEvent event{};
         event.xclient.type = ClientMessage;

@@ -203,7 +203,7 @@ struct Controls {
     int frame_budget = 220, tab_budget = 1200;
     bool saw_tabs = false;
 
-    void scan(const Accessible &item, int depth, bool toolbar, bool tab_list) {
+    void scan(const Accessible &item, int depth, bool toolbar, bool tab_list, bool direct = false) {
         LONG count = 0;
         if (depth > 13 || FAILED(item.node->get_accChildCount(&count))) return;
         std::vector<Accessible> buttons;
@@ -223,7 +223,7 @@ struct Controls {
                 saw_tabs = true;
                 scan(next, depth + 1, false, true);
             } else if (role == ROLE_SYSTEM_TOOLBAR && !tab_list && !address.node) {
-                scan(next, depth + 1, true, false);
+                scan(next, depth + 1, true, false, true);
                 if (address.node) bar=next;
             } else if (role == ROLE_SYSTEM_GROUPING || role == ROLE_SYSTEM_PANE ||
                        role == ROLE_SYSTEM_APPLICATION) {
@@ -236,10 +236,12 @@ struct Controls {
             } else if (toolbar && (role == ROLE_SYSTEM_PUSHBUTTON ||
                        role == ROLE_SYSTEM_BUTTONMENU || role == ROLE_SYSTEM_BUTTONDROPDOWN)) {
                 std::string name = next.label();
-                if (name == "Incognito" || name.find("Incognito (") == 0 ||
-                    name.find(" open Incognito windows") != std::string::npos)
+                // Pinned extensions choose their own labels. A profile
+                // indicator must be a direct child of the native toolbar.
+                if (direct && address.node && (name == "Incognito" || name.find("Incognito (") == 0 ||
+                    name.find(" open Incognito windows") != std::string::npos))
                     frame.private_mode = true;
-                if (name.find("View site information") == 0) site = next;
+                if (!address.node && name.find("View site information") == 0) site = next;
                 if (name == "Extensions" || name == "Extensions menu" ||
                     name.find("Extensions,") == 0 ||
                     name.find("Extensions allowed on this site") == 0 ||
@@ -358,7 +360,7 @@ struct Viewport {
         if (!clip || !crop(clip, {})) return false;
         const bool minimized = IsIconic(child);
         LONG style = GetWindowLongW(child, GWL_STYLE);
-        style &= ~(WS_POPUP | WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
+        style &= ~(WS_POPUP | WS_OVERLAPPEDWINDOW | WS_MAXIMIZE | WS_MINIMIZE);
         style |= WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
         LONG extended = GetWindowLongW(child, GWL_EXSTYLE);
         extended &= ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
@@ -477,12 +479,32 @@ struct Viewport {
                                    SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, nullptr);
     }
 
-    void visit(const Action &a) const {
+    bool select_address(const Controls &controls) const {
+        const auto &field = controls.address;
+        if (field.address_focus()) return true;
+        // Some child HWNDs expose the address value but not MSAA focus.
+        // Target the edit control inside the clipped toolbar, strictly
+        // above the document. No pointer movement or global input.
+        LONG x=0,y=0,width=0,height=0;
+        RECT frame{};
+        if (controls.frame.inset<1 || !GetWindowRect(child,&frame) ||
+            FAILED(field.node->accLocation(&x,&y,&width,&height,child_id())) ||
+            width<10 || height<4 || y<frame.top || y+height>frame.top+controls.frame.inset ||
+            x<frame.left || x+width>frame.right) return false;
+        POINT point{x+width/2,y+height/2};
+        if (!ScreenToClient(child,&point) || point.x<0 || point.y<0 || point.x>32767 ||
+            point.y>=controls.frame.inset || !embedded() || GetForegroundWindow()!=parent) return false;
+        LPARAM position = MAKELPARAM(point.x,point.y);
+        if (!SendMessageTimeoutW(child, WM_LBUTTONDOWN, MK_LBUTTON, position, SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr)) return false;
+        if (!embedded()) return false;
+        return SendMessageTimeoutW(child, WM_LBUTTONUP, 0, position, SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr)!=0;
+    }
+
+    void visit(const Action &a) {
         if ((a.text.rfind("https://", 0) && a.text.rfind("http://", 0)) ||
             a.text.size() > 32768 || a.text.find_first_of("\r\n\0", 0, 3) != std::string::npos) return;
         const int length = static_cast<int>(a.text.size());
         int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length, nullptr, 0);
-        if (test_run()) fprintf(stderr, "frame visit foreground=%d\n",int(GetForegroundWindow()==parent));
         if (n <= 0 || GetForegroundWindow() != parent) return;
         focus(child);
         // Activation is normally delivered to the top-level HWND only.
@@ -492,16 +514,12 @@ struct Viewport {
         if ((a.op == "visitNew" && !command(34014)) || !command(39001)) return;
         Controls controls(child);
         auto &field = controls.address;
-        if (test_run()) fprintf(stderr,"frame address available=%d\n",int(!!field.node));
         if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
         // A hosted Chromium window doesn't always expose the MSAA focused
         // bit. Check focus on this exact browser HWND and explicitly select
         // its native address editor before writing the web address.
-        if (!field.address_focus() &&
-            FAILED(field.node->accSelect(SELFLAG_TAKEFOCUS,child_id()))) {
-            if (test_run()) fprintf(stderr,"frame selection unavailable\\n");
-            if (!command(39001)) return;
-        }
+        location=true;
+        if (!select_address(controls)) return;
         const auto owns_focus = [&] {
             GUITHREADINFO gui{sizeof(GUITHREADINFO)};
             return embedded() && IsWindowEnabled(child) && GetForegroundWindow()==parent &&
@@ -516,6 +534,7 @@ struct Viewport {
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
         if (!changed || field.label(true)!=a.text || !owns_focus()) return;
+        for(int i=0;i<6;++i) {Sleep(10); pump();}
         // Reacquire the live frame. Never send the URL as keystrokes. The
         // only key sent to the owned HWND is Return after an exact readback.
         Controls current(child);
@@ -524,10 +543,9 @@ struct Viewport {
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
         if (PostMessageW(child, WM_KEYDOWN, VK_RETURN, scan | 1) && embedded())
             PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
-        if(test_run()) fprintf(stderr,"frame address submitted\\n");
     }
 
-    void perform(const Action &a) const {
+    void perform(const Action &a) {
         if (!embedded() || !IsWindowEnabled(child)) return;
         if (a.op == "new") command(34014);
         else if (a.op == "close") command(34015);

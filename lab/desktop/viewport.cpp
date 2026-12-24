@@ -35,9 +35,6 @@
 #endif
 
 namespace {
-bool test_run() {
-    return getenv("COVE_TEST_DESKTOP") && getenv("COVE_LAB_ROOT");
-}
 struct Bounds { int x, y, width, height; bool visible; };
 struct Frame {
     bool location_focus=false;
@@ -159,13 +156,12 @@ int main(int argc, char **argv) {
     bool ready=false;
     std::string line, previous;
     uint64_t refresh=0;
-    int pass=0;
-    bool probe=test_run();
     for (;;) {
         char data[4096];
         int count = view.receive(data,sizeof(data),ready);
         if (count < 0) { view.close_browser(); return 0; }
         if (!view.alive()) return 0;
+        std::vector<Action> actions;
         for (int i=0; i<count; ++i) {
             if (!data[i] || line.size()>65600) return fail("invalid control frame");
             if (data[i]!='\n') { line += data[i]; continue; }
@@ -174,7 +170,7 @@ int main(int argc, char **argv) {
                 Action action;
                 if (!parse_action(line,action)) return fail("invalid control command");
                 if (action.op=="closeWindow") view.close_browser();
-                else if (ready) view.perform(action);
+                else if (ready) actions.push_back(std::move(action));
                 refresh=0;
             } else if (!geometry(line,bounds)) return fail("invalid viewport geometry");
             line.clear();
@@ -182,9 +178,7 @@ int main(int argc, char **argv) {
         if (!bounds.width) continue;
         std::string state;
         if (now_ms()>=refresh) {
-            if (probe && ++pass<=6) fprintf(stderr, "Reading frame %d\n",pass);
             state = describe(view.read_frame());
-            if (probe && pass<=6) fprintf(stderr, "Read frame %d\n",pass);
             refresh=now_ms()+400;
         }
         if (!view.layout(bounds,!ready)) {
@@ -193,6 +187,12 @@ int main(int argc, char **argv) {
             if (!view.alive() || !view.exists()) return 0;
             view.close_browser();
             return fail("could not verify embedded window geometry");
+        }
+        // A popup panel can cover the child until its command is committed.
+        // Apply the new layout before focusing the action's browser control.
+        for (auto &action : actions) {
+            view.perform(action);
+            refresh=0;
         }
         if (!ready) { puts("ready"); fflush(stdout); ready=true; }
         if (!state.empty() && state!=previous) {

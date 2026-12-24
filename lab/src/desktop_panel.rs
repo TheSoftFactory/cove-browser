@@ -167,15 +167,6 @@ impl Panel {
                     && v.attached
                     && v.status.is_none()
                     && self.form.is_none();
-                if v.check.is_some() {
-                    eprintln!(
-                        "Frame {} · inset {:?} · {} controls · {} rows",
-                        self.id,
-                        v.inset,
-                        list(&state["actions"]).len(),
-                        list(&state["tabs"]).len()
-                    );
-                }
                 self.toolbar_state(state, cx);
                 if self.win != 0 {
                     window.set_window_title("Cove Lab");
@@ -193,33 +184,6 @@ impl Panel {
         let Some(view) = &mut self.desktop else {
             return;
         };
-        if let Some((out, _)) = &view.check {
-            use std::io::Write;
-            if let Ok(mut log) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(out.with_extension("trace"))
-            {
-                let _ = writeln!(
-                    log,
-                    "Host {} step {} bound {} connected {} attached {} inset {:?} rows {} menu {} ext {} actions {} marker {} live {} local {} private {}",
-                    self.id,
-                    view.step,
-                    view.bound != 0,
-                    self.win != 0,
-                    view.attached,
-                    view.inset,
-                    list(&self.browser["tabs"]).len(),
-                    self.browser["menu"],
-                    self.browser["extensions"],
-                    list(&self.browser["actions"]).len(),
-                    name(&self.browser["caption"]).contains("Cove-"),
-                    list(&self.data["live"]).len(),
-                    view.local,
-                    view.private
-                );
-            }
-        }
         if self.win == 0 || !view.attached || view.failed {
             return;
         }
@@ -336,6 +300,30 @@ impl Panel {
                     .try_send(Change::Action(native_op.into(), 0, String::new()));
             }
         }
+        let connecting = self.desktop.as_ref().is_some_and(|v| {
+            !v.pairing.is_empty()
+                && name(&self.browser["caption"]).contains(&format!("Cove-{}", v.pairing))
+        });
+        let active = !self.modal() && !self.home() && !connecting;
+        if let Some(view) = &mut self.desktop {
+            let scale = window.scale_factor();
+            let scaled = |x: i32| (x as f32 * scale).round() as i32;
+            let visible = active && view.attached && view.status.is_none();
+            let bounds = [
+                scaled(self.width),
+                scaled(45),
+                scaled((self.frame[2] - self.width - 7).max(1)),
+                scaled((self.frame[3] - 45 - self.footer).max(1)),
+                i32::from(visible),
+            ];
+            if view.previous != bounds {
+                if !visible && view.previous[4] != 0 {
+                    window.focus(&view.focus, cx)
+                }
+                view.previous = bounds;
+                let _ = view.geometry.try_send(Change::Layout(bounds));
+            }
+        }
         if let Some(m) = self.toolbar_action.take()
             && let Some(v) = &self.desktop
         {
@@ -360,30 +348,6 @@ impl Panel {
                     num(&m["index"]) as usize,
                     text.to_string(),
                 ));
-            }
-        }
-        let connecting = self.desktop.as_ref().is_some_and(|v| {
-            !v.pairing.is_empty()
-                && name(&self.browser["caption"]).contains(&format!("Cove-{}", v.pairing))
-        });
-        let active = !self.modal() && !self.home() && !connecting;
-        if let Some(view) = &mut self.desktop {
-            let scale = window.scale_factor();
-            let scaled = |x: i32| (x as f32 * scale).round() as i32;
-            let visible = active && view.attached && view.status.is_none();
-            let bounds = [
-                scaled(self.width),
-                scaled(45),
-                scaled((self.frame[2] - self.width - 7).max(1)),
-                scaled((self.frame[3] - 45 - self.footer).max(1)),
-                i32::from(visible),
-            ];
-            if view.previous != bounds {
-                if !visible && view.previous[4] != 0 {
-                    window.focus(&view.focus, cx)
-                }
-                view.previous = bounds;
-                let _ = view.geometry.try_send(Change::Layout(bounds));
             }
         }
     }

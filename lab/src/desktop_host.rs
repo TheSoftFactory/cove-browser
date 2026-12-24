@@ -287,7 +287,8 @@ impl Launch {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            browser.show_window(7);
+            browser.arg("--window-position=-32000,-32000");
+            browser.show_window(4);
         }
         let mut chrome = browser.spawn().context("Chromium could not be started")?;
         let result = (|| -> Result<()> {
@@ -350,15 +351,10 @@ struct Embed {
     helper: PathBuf,
     events: Sender<Event>,
     changes: Receiver<Change>,
-    trace: Option<PathBuf>,
 }
 impl Embed {
     fn run(self) -> Result<()> {
-        let mut command = process(&self.helper);
-        if let Some(trace) = &self.trace {
-            command.stderr(fs::File::create(trace)?);
-        }
-        let mut viewport = command
+        let mut viewport = process(&self.helper)
             .arg(self.parent.to_string())
             .arg(self.browser.to_string())
             .arg(self.child.to_string())
@@ -560,7 +556,6 @@ pub fn main() -> Result<()> {
                                     .await;
                             })
                             .detach();
-                            let trace = probe.then(|| root.join(format!("native-{id}.trace")));
                             let tx = events.clone();
                             thread::spawn(move || {
                                 let embed = Embed {
@@ -571,7 +566,6 @@ pub fn main() -> Result<()> {
                                     helper,
                                     events: tx.clone(),
                                     changes,
-                                    trace,
                                 };
                                 let status = match embed.run() {
                                     Ok(()) => Surface::Closed,

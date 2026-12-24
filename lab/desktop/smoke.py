@@ -19,7 +19,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path not in ("/start", "/next", "/private", "/isolated"):
+        if self.path not in ("/start", "/next", "/private", "/isolated", "/popup"):
             self.send_error(404)
             return
         hits.add(self.path)
@@ -66,9 +66,6 @@ def check(exe, root, url, home=False):
                         if "CoveDesk" in stage:
                             deadline = min(deadline, time.monotonic() + (45 if home else 80))
                 time.sleep(0.25)
-            if not result.exists() or result.read_text() != "PASS":
-                for native in result.parent.glob("native-*.trace"):
-                    print(native.name, native.read_text(errors="replace")[-1200:],flush=True)
             if trace.exists():
                 for line in list(dict.fromkeys(trace.read_text().splitlines()))[-25:]:
                     print(line, flush=True)
@@ -78,7 +75,7 @@ def check(exe, root, url, home=False):
                 if sys.platform.startswith("linux"):
                     subprocess.run(["ps","--ppid",str(child.pid),"-o","stat,comm,wchan:28,pcpu"],check=False)
                 raise RuntimeError(f"Desktop probe failed, exit={child.poll()}, pages={sorted(hits)}")
-            expected = {"/start", "/next"} if home else {"/start", "/next", "/private", "/isolated"}
+            expected = {"/start", "/next"} if home else {"/start", "/next", "/private", "/isolated", "/popup"}
             if hits != expected:
                 raise RuntimeError("Missing a page request")
             try:
@@ -86,8 +83,6 @@ def check(exe, root, url, home=False):
             except subprocess.TimeoutExpired:
                 if sys.platform.startswith("linux"):
                     subprocess.run(["ps","--ppid",str(child.pid),"-o","stat,comm,wchan:28,pcpu"],check=False)
-                for native in result.parent.glob("native-*.trace"):
-                    print(native.name, native.read_text(errors="replace")[-180:],flush=True)
                 raise
             if exit_code != 0:
                 raise RuntimeError("GPUI failed to exit cleanly")
@@ -104,7 +99,7 @@ def check(exe, root, url, home=False):
         workspace = (result.parent / "CoveDesk" / "session.json").read_text()
         if "/private" in workspace or "/isolated" in workspace:
             raise RuntimeError("Private URL reached the workspace")
-        print("PASS pinned extension, distinct regular windows, private navigation, fullscreen and workspace isolation", flush=True)
+        print("PASS pinned extension, popup, distinct regular windows, private navigation, fullscreen and workspace isolation", flush=True)
     print("PASS GPUI child viewport, live tab and address change", flush=True)
 
 
