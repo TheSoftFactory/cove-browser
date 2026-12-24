@@ -398,6 +398,10 @@ struct Viewport : XConnection {
         return owner;
     }
 
+    bool exists() const {
+        XWindowAttributes attr{};
+        return XGetWindowAttributes(display,child,&attr) && owned(child,browser);
+    }
     bool embedded() const { return clip && ancestor() == clip; }
 
     bool attach() {

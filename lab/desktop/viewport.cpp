@@ -188,6 +188,9 @@ int main(int argc, char **argv) {
             refresh=now_ms()+400;
         }
         if (!view.layout(bounds,!ready)) {
+            // A user close can destroy the child between the lifecycle poll
+            // and the final geometry query. Recheck ownership after that query.
+            if (!view.alive() || !view.exists()) return 0;
             view.close_browser();
             return fail("could not verify embedded window geometry");
         }

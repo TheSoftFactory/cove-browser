@@ -9,6 +9,8 @@ import tempfile
 import threading
 import time
 
+from check_paint import CASES, COLORS, sample
+
 hits = set()
 
 
@@ -25,12 +27,14 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(f"<!doctype html><title>Cove {word} check</title>".encode())
+        color = COLORS.get(word,0x553387)
+        self.wfile.write(f"<!doctype html><title>Cove {word} check</title><style>html{{background:#{color:06x}}}</style>".encode())
         print("Loopback", self.path, flush=True)
 
 
 def check(exe, root, url, home=False):
     hits.clear()
+    passed = set()
     result = root / "CoveLabDesktop" / "result.txt"
     result.unlink(missing_ok=True)
     trace = result.with_suffix(".trace")
@@ -51,17 +55,20 @@ def check(exe, root, url, home=False):
             while child.poll() is None and time.monotonic() < deadline:
                 if result.exists() and result.stat().st_size:
                     break
+                paint = result.with_suffix(".paint")
+                if not home and paint.exists():
+                    sample(paint, passed)
                 folder = result.parent
                 if folder.is_dir():
                     stage = sorted(item.name for item in folder.iterdir() if not item.name.startswith("."))
                     if stage != status:
-                        print("Profile", stage, flush=True)
                         status = stage
                         if "CoveDesk" in stage:
                             deadline = min(deadline, time.monotonic() + (45 if home else 80))
                 time.sleep(0.25)
-            for native in result.parent.glob("native-*.trace"):
-                print(native.name, native.read_text(errors="replace")[:5500],flush=True)
+            if not result.exists() or result.read_text() != "PASS":
+                for native in result.parent.glob("native-*.trace"):
+                    print(native.name, native.read_text(errors="replace")[-1200:],flush=True)
             if trace.exists():
                 for line in list(dict.fromkeys(trace.read_text().splitlines()))[-25:]:
                     print(line, flush=True)
@@ -92,6 +99,8 @@ def check(exe, root, url, home=False):
             break
         time.sleep(.2)
     if not home:
+        if passed != set(CASES):
+            raise RuntimeError(f"Missing document color at GPUI boundary in {set(CASES)-passed}")
         workspace = (result.parent / "CoveDesk" / "session.json").read_text()
         if "/private" in workspace or "/isolated" in workspace:
             raise RuntimeError("Private URL reached the workspace")

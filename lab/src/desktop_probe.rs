@@ -23,8 +23,27 @@ struct DesktopCheck {
     url: String,
     stage: Stage,
     summary: String,
+    paint: std::path::PathBuf,
+    settle: u8,
 }
 impl DesktopCheck {
+    fn sample(&mut self, case: &str, w: &Window, bounds: [i32; 5]) -> bool {
+        if self.settle < 5 {
+            self.settle += 1;
+            if let Ok(handle) = crate::desktop_host::handle(w) {
+                let [x, y, width, height, _] = bounds;
+                let _ = crate::profile::atomic(
+                    &self.paint,
+                    format!("{case} {handle} {x} {y} {width} {height}").as_bytes(),
+                );
+            }
+            false
+        } else {
+            self.settle = 0;
+            let _ = std::fs::remove_file(&self.paint);
+            true
+        }
+    }
     fn inspect(&mut self, p: &mut Panel, w: &mut Window, cx: &mut Context<Panel>) {
         let Some(v) = &p.desktop else { return };
         let rows = list(&p.browser["tabs"]);
@@ -57,6 +76,9 @@ impl DesktopCheck {
                 name(&p.here()["url"]) == self.url && address && !p.modal() && v.previous[4] == 1;
             match self.stage {
                 Stage::ExtensionPanel if self.first_ok => {
+                    if !self.sample("regular", w, v.previous) {
+                        return;
+                    }
                     p.act(page("extensions"), cx);
                     self.stage = Stage::Pin;
                 }
@@ -97,10 +119,16 @@ impl DesktopCheck {
             Stage::Private
                 if private && test_page && !rows.is_empty() && address && v.previous[4] == 1 =>
             {
+                if !self.sample("private", w, v.previous) {
+                    return;
+                }
                 w.toggle_fullscreen();
                 self.stage = Stage::PrivateEnter;
             }
             Stage::PrivateEnter if private && test_page && full && !rows.is_empty() && address => {
+                if !self.sample("fullscreen", w, v.previous) {
+                    return;
+                }
                 w.toggle_fullscreen();
                 self.stage = Stage::PrivateLeave;
             }
@@ -128,6 +156,9 @@ impl DesktopCheck {
                     && v.previous[4] == 1
                     && !p.modal() =>
             {
+                if !self.sample("restored", w, v.previous) {
+                    return;
+                }
                 self.stage = Stage::Complete;
             }
             _ => {}
@@ -148,6 +179,8 @@ impl Panel {
             second: 0,
             stage: Stage::ExtensionPanel,
             first_ok: false,
+            settle: 0,
+            paint: output.with_extension("paint"),
             url,
             summary: String::new(),
         };

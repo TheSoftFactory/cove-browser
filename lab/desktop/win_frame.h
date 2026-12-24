@@ -317,6 +317,7 @@ struct Viewport {
         return true;
     }
 
+    bool exists() const {return child && owner(child)==browser;}
     bool embedded() const {
         return child && clip && alive() && GetParent(clip) == parent &&
                GetParent(child) == clip && IsChild(parent, child);
@@ -493,44 +494,37 @@ struct Viewport {
         auto &field = controls.address;
         if (test_run()) fprintf(stderr,"frame address available=%d\n",int(!!field.node));
         if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
-        // MSAA focus delivery can follow the frame command. Focus only this
-        // browser's address control, then confirm its state before editing.
-        if (!field.address_focus())
-            field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
-        for (int i=0;i<30 && !field.address_focus();++i) {
-            if (!embedded() || GetForegroundWindow()!=parent) return;
-            Sleep(10);
-            pump();
+        // A hosted Chromium window doesn't always expose the MSAA focused
+        // bit. Check focus on this exact browser HWND and explicitly select
+        // its native address editor before writing the web address.
+        if (!field.address_focus() &&
+            FAILED(field.node->accSelect(SELFLAG_TAKEFOCUS,child_id()))) {
+            if (test_run()) fprintf(stderr,"frame selection unavailable\\n");
+            if (!command(39001)) return;
         }
-        if (test_run()) {
+        const auto owns_focus = [&] {
             GUITHREADINFO gui{sizeof(GUITHREADINFO)};
-            GetGUIThreadInfo(GetWindowThreadProcessId(child,nullptr),&gui);
-            fprintf(stderr,"frame focus=%d child=%d parent=%d role=%ld state=%ld\n",int(field.address_focus()),int(gui.hwndFocus==child),int(gui.hwndFocus==parent),field.attribute(false),field.attribute(true));
-        }
+            return embedded() && IsWindowEnabled(child) && GetForegroundWindow()==parent &&
+                GetGUIThreadInfo(GetWindowThreadProcessId(child,nullptr),&gui) &&
+                gui.hwndFocus==child && !gui.hwndMenuOwner;
+        };
+        if (!owns_focus()) return;
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
         bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
-        if (changed && !field.address_focus()) {
-            field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
-            for (int i=0;i<20 && !field.address_focus();++i) {
-                if (!embedded() || GetForegroundWindow()!=parent) return;
-                Sleep(10);
-                pump();
-            }
-        }
-        if (test_run()) fprintf(stderr,"frame edit=%d value=%d focus=%d\n", int(changed),int(field.label(true)==a.text),int(!!field.address_focus()));
-        // Only submit to the exact focused omnibox that accepted the value.
-        // No desktop input events or clipboard changes are needed.
-        if (!changed || field.label(true) != a.text ||
-            !field.address_focus() || !embedded() ||
-            GetForegroundWindow() != parent) return;
+        if (!changed || field.label(true)!=a.text || !owns_focus()) return;
+        // Reacquire the live frame. Never send the URL as keystrokes. The
+        // only key sent to the owned HWND is Return after an exact readback.
+        Controls current(child);
+        if (!current.address.node || current.address.label(true)!=a.text ||
+            current.frame.private_mode!=controls.frame.private_mode || !owns_focus()) return;
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
         if (PostMessageW(child, WM_KEYDOWN, VK_RETURN, scan | 1) && embedded())
             PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
-        if(test_run()) fprintf(stderr,"frame address submitted\n");
+        if(test_run()) fprintf(stderr,"frame address submitted\\n");
     }
 
     void perform(const Action &a) const {

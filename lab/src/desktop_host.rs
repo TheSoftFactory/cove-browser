@@ -391,6 +391,7 @@ impl Embed {
             let status = if line.trim() == "ready" {
                 Surface::Attached
             } else if line.starts_with("error ") {
+                let _ = viewport.wait();
                 anyhow::bail!("Could not embed the browser. {}", line.trim())
             } else {
                 Surface::Frame(serde_json::from_str(&line)?)
@@ -435,7 +436,7 @@ async fn open_surface(
     crate::WINDOWS.with_borrow_mut(|wins| wins.insert(id, handle));
     Ok((handle, positions))
 }
-fn handle(w: &gpui::Window) -> Result<u64> {
+pub(crate) fn handle(w: &gpui::Window) -> Result<u64> {
     match HasWindowHandle::window_handle(w)
         .map_err(|_| anyhow::anyhow!("Window is not ready"))?
         .as_raw()

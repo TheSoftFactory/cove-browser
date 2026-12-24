@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const read = relative => readFileSync(new URL(relative, import.meta.url),'utf8');
-const created=[], removed=[], updates=[], reports=[];
+const created=[], removed=[], updates=[], reports=[], closedWindows=[];
 const event={addListener(){}};
 const tabs=[{id:7,windowId:101,url:'https://one.example/',active:true}];
 const windows=[
@@ -23,7 +23,7 @@ const chrome={
     get:async id=>created.find(t=>t.id===id),
     remove:async id=>removed.push(id),update:async id=>updates.push(id)
   },{get:(t,p)=>t[p]??event}),
-  windows:new Proxy({getAll:async()=>windows},{get:(t,p)=>t[p]??event})
+  windows:new Proxy({getAll:async()=>windows,get:async id=>windows.find(w=>w.id===id),remove:async id=>closedWindows.push(id)},{get:(t,p)=>t[p]??event})
 };
 const env={chrome,crypto:webcrypto,setTimeout:()=>1,clearTimeout(){},URL};
 const base=read('../sidebar/worker.js');
@@ -63,4 +63,7 @@ await env.test.refresh();
 await new Promise(setImmediate);
 await env.test.refresh();
 assert.equal(created.length,3,'retry if the tab strip was busy');
+for (const win of [103,104,102])
+    await env.test.command({event:'browser',value:{op:'closeWindow',win}});
+assert.deepEqual(closedWindows,[102],'only regular workspace windows can be closed by this channel');
 console.log('Window identity, private isolation, stale replies and navigated tab protection passed');
