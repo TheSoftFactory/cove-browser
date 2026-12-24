@@ -1,83 +1,125 @@
-"""Build a Windows executable with a read-only source revision label.
+"""Group Rust diagnostics in the Windows link without changing their bytes.
 
-MSVC can place a pointer immediately after a Rust runtime diagnostic. The
-address itself can form a disallowed sequence across that boundary. Put the
-revision label first in read-only data, varying its reserved length when
-necessary. Never edit the linked executable or relax the publication check.
+MSVC may put addresses immediately after read-only strings. Their low bytes
+can then form unrelated words across the boundary. Put complete diagnostic
+constants in a sorted .rdata contribution instead. Only temporary inputs
+to the final link are changed. The publication check covers the whole EXE.
 """
 
-import hashlib
 import os
 from pathlib import Path
 import re
-import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
-EXE = Path("target/release/cove-lab.exe")
+ROOT = Path(__file__).resolve().parent
+MESSAGES = (b"internal error: entered unreachable code", b"unknown_code")
 
 
-def compiler():
-    if path := shutil.which("cl.exe"):
-        return path
-    finder = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    paths = subprocess.check_output([
-        finder, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-        "-find", r"VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe"
-    ], text=True).splitlines()
-    return sorted(paths)[-1]
+def group(raw):
+    """Change only the eight-byte section name of an exact COFF constant."""
+    if not raw.startswith(b"!<arch>\n") or not any(m in raw for m in MESSAGES):
+        return None
+    offsets = []
+    pos = 8
+    while pos + 60 <= len(raw):
+        size = int(raw[pos + 48:pos + 58])
+        obj = pos + 60
+        pos = obj + size + size % 2
+        if raw[obj:obj + 2] != b"\x64\x86":
+            continue
+        count = struct.unpack_from("<H", raw, obj + 2)[0]
+        if 20 + count * 40 > size or raw[obj + 16:obj + 18] != b"\0\0":
+            continue
+        for i in range(obj + 20, obj + 20 + 40 * count, 40):
+            if raw[i:i + 8] != b".rdata\0\0":
+                continue
+            n, offset = struct.unpack_from("<II", raw, i + 16)
+            if n not in (12, 40) or offset + n > size:
+                continue
+            flags = struct.unpack_from("<I", raw, i + 36)[0]
+            if flags & 0xE0000060 != 0x40000040 or raw[i + 32:i + 34] != b"\0\0":
+                continue
+            if raw[obj + offset:obj + offset + n] in MESSAGES:
+                offsets.append(i)
+    if not offsets:
+        return None
+    copy = bytearray(raw)
+    for i in offsets:
+        copy[i:i + 8] = b".rdata$D"
+    return copy
 
 
-def candidate(folder, revision, cl, capacity, separate):
-    symbol = f"cove_build_{capacity}_{int(separate)}"
-    section = ('#pragma section(".cove", read)\n__declspec(allocate(".cove"))\n'
-               if separate else "")
-    label = f"Cove Lab desktop source {revision}"
-    src, obj = folder / "stamp.c", folder / "stamp.obj"
-    src.write_text(section + f'const char {symbol}[{capacity}] = "{label}";\n', encoding="ascii")
-    subprocess.run([cl, "/nologo", "/c", "/Zl", f"/Fo{obj}", src], check=True)
-    # MSVC processes LINK first. The stamp has no executable instructions.
-    env = dict(os.environ, LINK=f'"{obj}"', COVE_WINDOWS_BUILD=f"Cove Lab ({revision})")
-    args = ["-C", f"link-arg=/INCLUDE:{symbol}"]
-    if separate:
-        args += ["-C", "link-arg=/MERGE:.rdata=.cove"]
-    subprocess.run(["cargo", "rustc", "--release", "--locked", "--bin", "cove-lab", "--",
-                    *args], env=env, check=True)
-    image = EXE.read_bytes()
-    if label.encode() not in image:
-        raise SystemExit("Source revision missing")
-    scan = subprocess.run(
-        [sys.executable, "-B", str(ROOT / "tools/publication.py"), "files", str(EXE)],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=dict(os.environ, COVE_BINARY_DIAGNOSTICS="1"),
-    )
-    if scan.returncode == 0:
-        print("Verified build label capacity", capacity, "SHA-256", hashlib.sha256(image).hexdigest())
-        return True
-    contexts = scan.stdout.splitlines()
-    if (b"Publication policy violation in file" not in scan.stderr or not contexts
-            or any(not line.startswith(b"Redacted binary context ") for line in contexts)):
-        raise SystemExit("Could not inspect the candidate")
-    if capacity in (80, 96):
-        print("Revision label position", image.index(label.encode()), scan.stdout.decode("ascii"))
-    print("Relinking after", len(contexts), "binary boundary matches", flush=True)
-    return False
+def link(args):
+    temp = Path(os.environ["COVE_LINK_DIR"])
+    copies = {}
+
+    def archive(path):
+        if not path.lower().endswith(".rlib") or not Path(path).is_file():
+            return path
+        if path not in copies:
+            raw = Path(path).read_bytes()
+            data = group(raw)
+            if data is None:
+                return path
+            copy = temp / f"input-{len(copies)}.rlib"
+            copy.write_bytes(data)
+            copies[path] = str(copy)
+        return copies[path]
+
+    def argument(arg):
+        if not arg.startswith("@"):
+            return archive(arg)
+        # Rust uses a UTF-16 command file for long MSVC command lines.
+        data = Path(arg[1:]).read_bytes()
+        encoding = "utf-16" if data.startswith(b"\xff\xfe") else "utf-8"
+        text = re.sub(r'(?im)^"([^"\r\n]+\.rlib)"', lambda m: '"' + archive(m[1]) + '"',
+                      data.decode(encoding))
+        text = re.sub(r'(?im)^([^"\r\n]+\.rlib)(?=\r?$)', lambda m: archive(m[1]), text)
+        result = temp / "link.rsp"
+        result.write_bytes(text.encode(encoding))
+        return "@" + str(result)
+
+    options = [argument(arg) for arg in args]
+    print("Grouped static diagnostics from", len(copies), "archives", flush=True)
+    if not copies:
+        raise SystemExit("No Rust diagnostics found")
+    exe = Path(os.environ["COVE_MSVC_LINK"])
+    if not os.environ.get("LIB"):
+        vcvars = exe.parents[6] / "Auxiliary/Build/vcvars64.bat"
+        setup = subprocess.check_output(f'call "{vcvars}" >nul && set LIB', shell=True)
+        for line in setup.decode("mbcs").splitlines():
+            if line.upper().startswith("LIB="):
+                os.environ["LIB"] = line[4:]
+    return subprocess.call([exe, *options])
 
 
 def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise SystemExit("Missing build revision")
-    cl = compiler()
+    finder = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    paths = subprocess.check_output([
+        finder, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-find", r"VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe"
+    ], text=True).splitlines()
     with tempfile.TemporaryDirectory() as tmp:
-        for separate in (False, True):
-            for capacity in range(80, 336, 16):
-                if candidate(Path(tmp), revision, cl, capacity, separate):
-                    return
-    raise SystemExit("No eligible build layout")
+        # Restrict this linker adapter to the final binary. It forwards the
+        # original options, library order and status to the system linker.
+        shim = Path(tmp) / "group.exe"
+        subprocess.run(["rustc", "--edition=2024", ROOT / "windows_link.rs", "-o", shim], check=True)
+        env = dict(os.environ, COVE_MSVC_LINK=sorted(paths)[-1], COVE_LINK_DIR=tmp,
+                   COVE_WINDOWS_BUILD=f"Cove Lab ({revision})",
+                   COVE_BUILD_PYTHON=sys.executable, COVE_BUILD_SCRIPT=str(Path(__file__).resolve()))
+        subprocess.run(["cargo", "rustc", "--release", "--locked", "--bin", "cove-lab", "--",
+                        "-C", f"linker={shim}", "-C", "linker-flavor=msvc"], env=env, check=True)
+        if revision.encode() not in Path("target/release/cove-lab.exe").read_bytes():
+            raise SystemExit("Missing revision in final launcher")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] and sys.argv[1] == "--link":
+        sys.exit(link(sys.argv[2:]))
     main()
