@@ -1,6 +1,6 @@
 # Signed updates from Cove 0.6 onward
 
-**0.6.0 is the first manual install in this series.** No 0.6 release is live yet. The [current downloads](install.md) use their original feeds. The new updater reads releases tagged `vX.Y.Z` starting with the 0.6 series. All platforms share a version and a GitHub release. Each platform accepts only its own package and signed manifest.
+**[Install 0.6.0 manually](install.md) to join this series.** Earlier previews stay on their own feeds. The updater reads releases tagged `vX.Y.Z` starting with the 0.6 series. All platforms share a version and a GitHub release. Each platform accepts only its own package and signed manifest.
 
 | Platform | Package | Manifest |
 | --- | --- | --- |
@@ -49,4 +49,4 @@ ditto -c -k --norsrc --keepParent "$OUT/Cove.app" "$OUT/Cove-Mac-arm64.zip"
 (cd "$OUT" && shasum -a 256 Cove-Mac-arm64.zip Cove-Windows-x64.exe Cove-Linux-x64 cove-chromium-*.json > SHA256SUMS.txt)
 ```
 
-Keep the app bundle outside the upload directory. For later signed upgrades, set `COVE_RELEASE_DIR` to the signed folder and `COVE_OLD_APP` to the previous Mac bundle for `cargo test --locked --release --lib updates::tests::rehearsal -- --ignored`. After publication, set `COVE_OLD_VERSION` and run `cargo test --locked --release --lib updates::tests::public_channel -- --ignored` on each platform. These checks require signed artifacts.
+Keep the app bundle outside the upload directory. For later signed upgrades, set `COVE_RELEASE_DIR` to the signed folder and `COVE_OLD_APP` to the previous Mac bundle for `cargo test --locked --release --lib updates::tests::rehearsal -- --ignored`. After publication, set `COVE_OLD_VERSION` and run `cargo test --locked --release --lib updates::tests::public_channel -- --ignored` on each platform. These checks require signed artifacts. For Windows and Linux, run the **Windows and Linux** workflow manually with **Verify the published release** enabled on the matching source revision. It stages signed packages in temporary directories and tests the public feed.

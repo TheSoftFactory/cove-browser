@@ -1,12 +1,17 @@
 # Release checklist for Cove 0.6.0
 
-**In development.** The first 0.6 install is manual. Ship one version for Apple silicon, Windows x64 and Linux x64. The [public downloads](install.md) are earlier previews.
+[Cove 0.6.0](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.6.0) is a signed preview for Apple silicon, Windows x64 and Linux x64. [Install manually](install.md) to join the new feed. Earlier previews stay on their original feeds.
 
-- [ ] Run `make test` and the packaged checks for all three platforms at the same commit. Verify regular, private and full-screen windows.
-- [ ] Check a fresh profile and an existing Chromium profile. Back up test data and check the new update directory.
-- [ ] Review dependency advisories, engine pins, notices and artifact scans.
-- [ ] Test permission prompts, real sign-ins, extensions and graphics on physical devices. Document any gaps in the release notes.
-- [ ] Verify the exact [signed artifacts](UPDATES.md), all three manifests and recovery behavior before publishing. Check the public feed afterward.
+## 0.6.0 verification
+
+The release uses [commit 78b8e82](https://github.com/TheSoftFactory/cove-browser/commit/78b8e829f685a29e3c700e84e3b161b1c8731ccb). Checks used disposable profiles and test pages.
+
+- [x] Local Apple silicon build and `make test`. The [hosted Mac job](https://github.com/TheSoftFactory/cove-browser/actions/runs/51653505033) could not acquire a runner. The local Rust suite passed 63 tests. A fresh extraction passed strict local signature checks, host verification, migration, profile reopening, simulated authentication and checkout, virtual credentials, tracking exceptions and extension checks.
+- [x] Instrumented Mac window tests covered private tabs, two full-screen layouts, the address bar, link gestures and pointer alignment. Earlier tests found a page that could keep the display width after entering fullscreen. Cove now fits the page after late frame changes. Two forced resets, two normal runs, a software compositor run and a gesture run passed with the corrected build. Check other display configurations.
+- [x] [Windows and Linux tests](https://github.com/TheSoftFactory/cove-browser/actions/runs/51653505085) passed 64 and 66 Rust tests respectively. The packaged launchers passed regular and private windows, fullscreen, navigation, a popup, a pinned extension and profile reopening. Both CI archives and their contained launchers matched the recorded digests. Windows rebuilds differed at the binary level. The signed package is the exact executable tested in the linked run.
+- [x] Distributor engine pins, component lists, dependency audits and publication scans checked. The five known unmaintained dependencies remain. Distributor versions do not establish security parity with other browsers.
+- [x] Verified the three Ed25519 manifests and package hashes. Rehearsed Mac installation and rollback on temporary copies and tested desktop staging, handoff and replay rejection. The first update to a newer public version still needs field testing.
+- [ ] Test physical passkeys, security keys, real providers and payments, native permission sheets, streaming services, GPU performance and more display configurations. Keep these limits in the preview notes.
 
 ## Prior Mac results
 

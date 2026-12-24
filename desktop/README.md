@@ -4,12 +4,12 @@
 
 ## Verify a download
 
-These commands apply to the **published 0.4.0 files**. Use their exact filenames. For 0.6.0 and later, use the filename and version from the matching [signed release](../docs/UPDATES.md).
+These commands apply to the [0.6.0 preview](https://github.com/TheSoftFactory/cove-browser/releases/tag/v0.6.0). Keep the original filenames.
 
 | Host | Launcher | Signed manifest | First engine download |
 |---|---|---|---|
-| Windows x64 | `Cove-Lab-Windows-x64.exe` | `cove-chromium-windows-x64.json` | [208 MB ZIP](https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/tag/159.0.8154.112-1.1) |
-| Linux x64 | `Cove-Lab-Linux-x64` | `cove-chromium-linux-x64.json` | [168 MB tar.xz](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/tag/159.0.8154.112-1) |
+| Windows x64 | `Cove-Windows-x64.exe` | `cove-chromium-windows-x64.json` | [208 MB ZIP](https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/tag/159.0.8154.112-1.1) |
+| Linux x64 | `Cove-Linux-x64` | `cove-chromium-linux-x64.json` | [168 MB tar.xz](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/tag/159.0.8154.112-1) |
 
 1. Put the launcher and its JSON file together. Use a trusted checkout of this repository for the public key and [verification tool](verify.py). The first install requires trust in that source. The Windows executable lacks Authenticode and Windows may warn. SHA256SUMS.txt alone checks for corruption.
 2. From the checkout run the appropriate command below with Python 3 and OpenSSL 3 or later. Stop if verification fails. The tool checks the Ed25519 signature, release, target, freshness, size and executable hash before launch.
@@ -18,22 +18,22 @@ These commands apply to the **published 0.4.0 files**. Use their exact filenames
 Windows PowerShell
 
 ```powershell
-python desktop/verify.py 0.4.0 "$HOME\Downloads\Cove-Lab-Windows-x64.exe"
+python desktop/verify.py 0.6.0 "$HOME\Downloads\Cove-Windows-x64.exe"
 ```
 
 Linux shell
 
 ```sh
-python3 desktop/verify.py 0.4.0 "$HOME/Downloads/Cove-Lab-Linux-x64"
-chmod u+x "$HOME/Downloads/Cove-Lab-Linux-x64"
-"$HOME/Downloads/Cove-Lab-Linux-x64"
+python3 desktop/verify.py 0.6.0 "$HOME/Downloads/Cove-Linux-x64"
+chmod u+x "$HOME/Downloads/Cove-Linux-x64"
+"$HOME/Downloads/Cove-Linux-x64"
 ```
 
 Linux needs a current glibc distribution, X11 or XWayland with X-Resource 1.2, a working graphics driver, desktop libraries and a usable Chromium sandbox. The hosted test uses Ubuntu 24.04. Native Wayland and ARM builds are outside this preview.
 
 ## Ubuntu
 
-For the published 0.4.0 launcher, use the [matching setup script and instructions](https://github.com/TheSoftFactory/cove-browser/blob/desktop-v0.4.0/lab/desktop/README.md#ubuntu). The instructions below target 0.6 source builds.
+Use the [setup script from the 0.6.0 tag](https://github.com/TheSoftFactory/cove-browser/blob/v0.6.0/desktop/ubuntu-engine.sh) with this release.
 
 Some installations restrict unprivileged user namespaces. If this applies to your machine, ask an administrator to review [the setup script](ubuntu-engine.sh) and [Chromium’s guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). Run the following from a trusted, matching checkout before opening Cove on Ubuntu 24.04.
 
@@ -54,8 +54,6 @@ The data root is `%LOCALAPPDATA%` on Windows or `$XDG_DATA_HOME` on Linux (norma
 On Windows the launcher registers `HKCU\Software\Chromium\NativeMessagingHosts\org.cove.panel` for the Cove workspace extension. On removal, check the value points to this installation before removing this one registration. Back up profiles before removing any user data.
 
 ## Window controls in 0.6
-
-The public 0.4.0 downloads have the original single-window integration. The following changes apply to builds from this source tree.
 
 - Each managed browser window has its own GPUI sidebar, address editor and Extensions panel. Use **Full screen** in the lower bar or **F11** when GPUI has focus. Chromium still handles page content, site permission prompts, extension popovers and dialogs. System dialogs, tooltips and floating video surfaces do not get sidebars.
 - A Win32 or X11 helper checks the owner of each browser window, clips its native frame and reports the document boundary. An unknown initial boundary keeps the document hidden. This approach still depends on Chromium creating a native frame. Initial presentation on different window managers, display scales and external monitors needs visual testing.
