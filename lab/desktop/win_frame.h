@@ -284,7 +284,7 @@ struct Viewport {
     HWND parent = nullptr, child = nullptr, clip = nullptr;
     DWORD shell = 0, browser = 0;
     HANDLE process = nullptr;
-    int toolbar_top=-1;
+    int toolbar_top=-1,visit_stage=0;
     bool initialized = false, visible = false, private_mode = false, location = false;
     HWINEVENTHOOK changes = nullptr;
 
@@ -427,6 +427,13 @@ struct Viewport {
         if (controls.frame.inset>0) toolbar_top=controls.frame.inset;
         int top=document_top();
         controls.frame.inset=std::max(top,toolbar_top);
+        if(getenv("COVE_TEST_DESKTOP")) {
+            char info[120];
+            snprintf(info,sizeof(info),"visibility=%d,%d,%d focus=%d,%d top=%d,%d visit=%d",
+                int(visible),int(!!IsIconic(child)),int(!!IsWindowVisible(child)),int(focused),
+                int(GetForegroundWindow()==parent),top,toolbar_top,visit_stage);
+            controls.frame.signal=info;
+        }
         return std::move(controls.frame);
     }
 
@@ -465,7 +472,10 @@ struct Viewport {
         if (GetWindowRgnBox(clip, &current) == ERROR || !EqualRect(&current, &desired)) {
             if (!crop(clip, desired)) return false;
         }
-        if (show && !visible) focus(child);
+        if (show && !visible) {
+            focus(child);
+            RedrawWindow(child,nullptr,nullptr,RDW_ALLCHILDREN|RDW_INVALIDATE|RDW_FRAME);
+        }
         visible = show;
         return true;
     }
@@ -506,6 +516,7 @@ struct Viewport {
         const int length = static_cast<int>(a.text.size());
         int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length, nullptr, 0);
         if (n <= 0 || GetForegroundWindow() != parent) return;
+        visit_stage=1;
         focus(child);
         // Activation is normally delivered to the top-level HWND only.
         // Forward it strictly to the current foreground window's child.
@@ -519,7 +530,9 @@ struct Viewport {
         // bit. Check focus on this exact browser HWND and explicitly select
         // its native address editor before writing the web address.
         location=true;
+        visit_stage=2;
         if (!select_address(controls)) return;
+        visit_stage=3;
         const auto owns_focus = [&] {
             GUITHREADINFO gui{sizeof(GUITHREADINFO)};
             return embedded() && IsWindowEnabled(child) && GetForegroundWindow()==parent &&
@@ -527,22 +540,29 @@ struct Viewport {
                 gui.hwndFocus==child && !gui.hwndMenuOwner;
         };
         if (!owns_focus()) return;
+        visit_stage=4;
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
         bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
+        visit_stage=5;
         if (!changed || field.label(true)!=a.text || !owns_focus()) return;
         for(int i=0;i<6;++i) {Sleep(10); pump();}
         // Reacquire the live frame. Never send the URL as keystrokes. The
         // only key sent to the owned HWND is Return after an exact readback.
+        visit_stage=6;
         Controls current(child);
         if (!current.address.node || current.address.label(true)!=a.text ||
             current.frame.private_mode!=controls.frame.private_mode || !owns_focus()) return;
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
-        if (PostMessageW(child, WM_KEYDOWN, VK_RETURN, scan | 1) && embedded())
-            PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
+        visit_stage = current.address.address_focus()?8:7;
+        if (SendMessageTimeoutW(child,WM_KEYDOWN,VK_RETURN,scan|1,
+                                SMTO_ABORTIFHUNG|SMTO_BLOCK,1200,nullptr) && embedded()) {
+            PostMessageW(child,WM_KEYUP,VK_RETURN,scan|0xc0000001);
+            visit_stage+=10;
+        }
     }
 
     void perform(const Action &a) {

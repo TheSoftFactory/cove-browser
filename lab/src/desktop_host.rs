@@ -287,8 +287,10 @@ impl Launch {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            browser.arg("--window-position=-32000,-32000");
-            browser.show_window(4);
+            // Chromium's top-level occlusion heuristic cannot see a GPUI
+            // viewport. It can keep the first renderer hidden after a modal.
+            browser.arg("--disable-backgrounding-occluded-windows");
+            browser.show_window(7);
         }
         let mut chrome = browser.spawn().context("Chromium could not be started")?;
         let result = (|| -> Result<()> {

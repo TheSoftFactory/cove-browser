@@ -327,6 +327,13 @@ struct FrameControls {
                 if (r.width > frame.width / 2 && r.height > 0 && r.y >= frame.y &&
                     r.y < frame.y + frame.height / 2)
                     document = std::max(document, r.y - frame.y);
+            } else if (role==ATSPI_ROLE_EMBEDDED || role==ATSPI_ROLE_INTERNAL_FRAME) {
+                // A popup may expose WebContents through a host container.
+                // Use only the container bounds, never its accessible children.
+                auto r = rectangle(item);
+                if (r.width>frame.width/2 && r.height>=frame.height/2 &&
+                    r.y>=frame.y && r.y<frame.y+frame.height/2)
+                    document=std::max(document,r.y-frame.y);
             } else if (role == ATSPI_ROLE_PAGE_TAB_LIST && tabs.empty()) {
                 read_rows(item, 0);
             } else if (role == ATSPI_ROLE_TOOL_BAR && !address) {
@@ -517,6 +524,19 @@ struct Viewport : XConnection {
         if (bar.frame.width <= 0 || bar.frame.height <= 0) return result;
         bar.read(frame);
         int top = std::max(bar.document, bar.toolbar);
+        AtspiRect field{};
+        if (bar.address) {
+            field=rectangle(bar.address);
+            if (top<1 && field.height>0 && field.y>=bar.frame.y)
+                top=field.y+field.height-bar.frame.y;
+        }
+        if (getenv("COVE_TEST_DESKTOP")) {
+            char text[160];
+            snprintf(text,sizeof(text),"doc=%d bar=%d field=%d+%d frame=%d,%d xid=%d,%d",
+                bar.document,bar.toolbar,field.y-bar.frame.y,field.height,
+                bar.frame.width,bar.frame.height,attr.width,attr.height);
+            result.signal=text;
+        }
         if (top > 0 && top < bar.frame.height / 2 &&
             std::abs(int64_t(bar.frame.width) * attr.height -
                      int64_t(bar.frame.height) * attr.width) <= attr.width + attr.height)

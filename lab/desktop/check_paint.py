@@ -83,6 +83,7 @@ def sample(path, passed):
     for x, y in points:
         value = color(window, x, y)
         if value < 0:
+            print("Awaiting foreground window",case,flush=True)
             return
         match.append(all(abs((value >> s & 255) - (expected >> s & 255)) <= 6 for s in (0,8,16)))
     if match == [True, True, False, False]:
