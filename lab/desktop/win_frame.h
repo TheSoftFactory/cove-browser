@@ -322,7 +322,7 @@ struct Viewport {
     bool exists() const {return child && owner(child)==browser;}
     bool embedded() const {
         return child && clip && alive() && GetParent(clip) == parent &&
-               GetParent(child) == clip && IsChild(parent, child);
+               GetAncestor(child,GA_PARENT)==clip && GetAncestor(clip,GA_PARENT)==parent;
     }
 
     int receive(char *data, DWORD capacity, bool ready) const {
@@ -494,26 +494,40 @@ struct Viewport {
                                    SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, nullptr);
     }
 
-    bool select_address(const Controls &controls) const {
-        const auto &field = controls.address;
-        if (field.address_focus()) return true;
-        // Some child HWNDs expose the address value but not MSAA focus.
-        // Target the edit control inside the clipped toolbar, strictly
-        // above the document. No pointer movement or global input.
-        LONG x=0,y=0,width=0,height=0;
-        RECT frame{};
-        if (controls.frame.inset<1 || !GetWindowRect(child,&frame) ||
-            FAILED(field.node->accLocation(&x,&y,&width,&height,child_id())) ||
-            width<10 || height<4 || y<frame.top || y+height>frame.top+controls.frame.inset ||
-            x<frame.left || x+width>frame.right) return false;
-        POINT point{x+width/2,y+height/2};
-        if (!ScreenToClient(child,&point) || point.x<0 || point.y<0 || point.x>32767 ||
-            point.y>=controls.frame.inset || !embedded() || GetForegroundWindow()!=parent) return false;
-        LPARAM position = MAKELPARAM(point.x,point.y);
-        if (!SendMessageTimeoutW(child, WM_LBUTTONDOWN, MK_LBUTTON, position, SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr)) return false;
-        if (!embedded()) return false;
-        return SendMessageTimeoutW(child, WM_LBUTTONUP, 0, position, SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr)!=0;
-    }
+    // Chromium requires its own HWND to be active before it can focus
+    // the location editor. Windows normally activates the GPUI parent.
+    // Temporarily allow activation, keeping the actual parent, clip region
+    // and ownership unchanged. Restore the style on every exit path.
+    struct Editing {
+        Viewport &view;
+        LONG original;
+        DWORD from, to;
+        bool connected=false, changed=false;
+        explicit Editing(Viewport &v) : view(v), original(GetWindowLongW(v.child,GWL_STYLE)),
+                from(GetCurrentThreadId()),to(GetWindowThreadProcessId(v.child,nullptr)) {
+            if (!v.embedded() || GetForegroundWindow()!=v.parent || !to) return;
+            connected=!!AttachThreadInput(from,to,TRUE);
+            if (!connected || GetForegroundWindow()!=v.parent || !v.embedded()) return;
+            LONG style=(original & ~WS_CHILD) | WS_POPUP;
+            if (!SetWindowLongW(v.child,GWL_STYLE,style)) return;
+            changed=true;
+            if (!v.embedded() || GetForegroundWindow()!=v.parent) return;
+            SetActiveWindow(v.child);
+            if (GetActiveWindow()==v.child) SetFocus(v.child);
+        }
+        bool active() const {
+            return changed && view.embedded() && GetActiveWindow()==view.child &&
+                (GetForegroundWindow()==view.parent || GetForegroundWindow()==view.child);
+        }
+        ~Editing() {
+            if (changed && view.exists()) {
+                if (GetActiveWindow()==view.child && view.embedded()) SetActiveWindow(view.parent);
+                SetWindowLongW(view.child,GWL_STYLE,original);
+                if (GetForegroundWindow()==view.parent && view.embedded()) SetFocus(view.child);
+            }
+            if (connected) AttachThreadInput(from,to,FALSE);
+        }
+    };
 
     void visit(const Action &a) {
         if ((a.text.rfind("https://", 0) && a.text.rfind("http://", 0)) ||
@@ -522,51 +536,43 @@ struct Viewport {
         int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length, nullptr, 0);
         if (n <= 0 || GetForegroundWindow() != parent) return;
         visit_stage=1;
-        focus(child);
-        // Activation is normally delivered to the top-level HWND only.
-        // Forward it strictly to the current foreground window's child.
-        if (!embedded() || GetForegroundWindow()!=parent) return;
-        SendMessageTimeoutW(child,WM_ACTIVATE,WA_ACTIVE,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr);
-        if ((a.op == "visitNew" && !command(34014)) || !command(39001)) return;
+        if (a.op=="visitNew" && !command(34014)) return;
+        Editing edit(*this);
+        visit_stage=edit.changed ? (embedded()?3:2) : 1;
+        if (!edit.active()) return;
+        visit_stage=4;
+        location=true;
+        if (!command(39001)) return;
         Controls controls(child);
         auto &field = controls.address;
-        if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
-        // A hosted Chromium window doesn't always expose the MSAA focused
-        // bit. Check focus on this exact browser HWND and explicitly select
-        // its native address editor before writing the web address.
-        location=true;
-        visit_stage=2;
-        if (!select_address(controls)) return;
-        visit_stage=3;
-        const auto owns_focus = [&] {
-            GUITHREADINFO gui{sizeof(GUITHREADINFO)};
-            return embedded() && IsWindowEnabled(child) && GetForegroundWindow()==parent &&
-                GetGUIThreadInfo(GetWindowThreadProcessId(child,nullptr),&gui) &&
-                gui.hwndFocus==child && !gui.hwndMenuOwner;
-        };
-        if (!owns_focus()) return;
-        visit_stage=4;
+        if (!field.node || !edit.active() || (field.attribute(true)&STATE_SYSTEM_READONLY)) return;
+        if(!field.address_focus()) field.node->accSelect(SELFLAG_TAKEFOCUS, child_id());
+        for(int i=0;i<12 && !field.address_focus();++i) {Sleep(10);pump();}
+        visit_stage=field.address_focus()?6:5;
+        if (!edit.active() || !field.address_focus()) return;
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
         bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
-        visit_stage=5;
-        if (!changed || field.label(true)!=a.text || !owns_focus()) return;
+        visit_stage=7;
+        if (!changed || field.label(true)!=a.text || !edit.active()) return;
         for(int i=0;i<6;++i) {Sleep(10); pump();}
         // Reacquire the live frame. Never send the URL as keystrokes. The
         // only key sent to the owned HWND is Return after an exact readback.
-        visit_stage=6;
+        visit_stage=8;
         Controls current(child);
         if (!current.address.node || current.address.label(true)!=a.text ||
-            current.frame.private_mode!=controls.frame.private_mode || !owns_focus()) return;
+            current.frame.private_mode!=controls.frame.private_mode || !edit.active() ||
+            !current.address.address_focus()) return;
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
-        visit_stage = current.address.address_focus()?8:7;
+        visit_stage=9;
         if (SendMessageTimeoutW(child,WM_KEYDOWN,VK_RETURN,scan|1,
                                 SMTO_ABORTIFHUNG|SMTO_BLOCK,1200,nullptr) && embedded()) {
             PostMessageW(child,WM_KEYUP,VK_RETURN,scan|0xc0000001);
             visit_stage+=10;
+            for(int i=0;i<12 && edit.active();++i) {Sleep(10);pump();}
         }
     }
 
