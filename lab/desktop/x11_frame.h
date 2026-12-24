@@ -690,6 +690,8 @@ struct Viewport : XConnection {
 
     void close_browser() const {
         if (!child || !owned(child, browser)) return;
+        if (test_run()) fprintf(stderr,"frame requesting close\n");
+        if (active() && key(XK_w,ControlMask|ShiftMask)) return;
         XEvent event{};
         event.xclient.type = ClientMessage;
         event.xclient.window = child;

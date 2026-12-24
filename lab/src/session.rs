@@ -293,6 +293,20 @@ pub fn serve(root: std::path::PathBuf, mut panel: PanelStream) -> Result<(), Box
         let Some((native, mut m)) = item else { break };
         let op = m["op"].as_str().unwrap_or_default().to_owned();
         #[cfg(not(target_os = "macos"))]
+        if native && op == "closeWindow" {
+            if desk
+                .windows
+                .iter()
+                .any(|w| w["type"] == "normal" && w["id"] == m["win"])
+            {
+                wire::send(
+                    &mut out,
+                    &json!({"event":"browser","value":{"op":"closeWindow","win":m["win"]}}),
+                )?;
+            }
+            continue;
+        }
+        #[cfg(not(target_os = "macos"))]
         if native && op == "frameBound" {
             if desk.windows.iter().any(|w| {
                 w["type"] == "normal"

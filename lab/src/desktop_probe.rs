@@ -1,4 +1,139 @@
 // Only active in the disposable loopback test created by desktop/smoke.py.
+// Exercise the same GPUI actions and command transport used by real clicks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    ExtensionPanel,
+    Pin,
+    Callback,
+    Second,
+    Enter,
+    Leave,
+    Private,
+    PrivateEnter,
+    PrivateLeave,
+    PrivateExtensions,
+    Edit,
+    Navigate,
+    Complete,
+}
+struct DesktopCheck {
+    primary: (u32, u64),
+    second: u64,
+    first_ok: bool,
+    url: String,
+    stage: Stage,
+    summary: String,
+}
+impl DesktopCheck {
+    fn inspect(&mut self, p: &mut Panel, w: &mut Window, cx: &mut Context<Panel>) {
+        let Some(v) = &p.desktop else { return };
+        let rows = list(&p.browser["tabs"]);
+        let actions = list(&p.browser["actions"]);
+        let private = v.private && p.win == 0 && v.bound == 0;
+        let ready = v.attached
+            && v.inset.is_some_and(|n| n > 0)
+            && !v.failed
+            && v.status.is_none()
+            && p.width > 0;
+        let full = w.is_fullscreen();
+        let address = !p.address().0.is_empty();
+        let caption = name(&p.browser["caption"]);
+        let test_page = caption.contains("Cove private check");
+        let marker = caption.contains("Cove-");
+        let action = actions
+            .iter()
+            .enumerate()
+            .find(|(_, l)| name(l).starts_with("Cove"));
+        let icon =
+            action.is_some_and(|(_, t)| p.icons.contains_key(&crate::extensions::label(name(t))));
+        self.summary.push_str(&format!(
+            " | {} ready {ready} bound {} private {private} full {full} rows {} ext {} pins {} icon {icon} address {address} test {test_page} failed {}",
+            p.id,p.win!=0,rows.len(),p.browser["extensions"],actions.len(),v.failed));
+        if !ready || marker {
+            return;
+        }
+        if (p.id, p.win) == self.primary {
+            self.first_ok =
+                name(&p.here()["url"]) == self.url && address && !p.modal() && v.previous[4] == 1;
+            match self.stage {
+                Stage::ExtensionPanel if self.first_ok => {
+                    p.act(page("extensions"), cx);
+                    self.stage = Stage::Pin;
+                }
+                Stage::Pin
+                    if p.page == "extensions"
+                        && p.modal()
+                        && icon
+                        && p.browser["extensions"] == true =>
+                {
+                    if let Some((i, title)) = action {
+                        p.act(pinned_action(i, title), cx);
+                        self.stage = Stage::Callback;
+                    }
+                }
+                Stage::Callback if p.page == "tools" => {
+                    p.act(page("tabs"), cx);
+                    p.send(browser("window", p.here()));
+                    self.stage = Stage::Second;
+                }
+                _ => {}
+            }
+            return;
+        }
+        match self.stage {
+            Stage::Second if p.win != 0 && p.win != self.primary.1 && p.home() && icon => {
+                self.second = p.win;
+                w.toggle_fullscreen();
+                self.stage = Stage::Enter;
+            }
+            Stage::Enter if p.win == self.second && full => {
+                w.toggle_fullscreen();
+                self.stage = Stage::Leave;
+            }
+            Stage::Leave if p.win == self.second && !full => {
+                p.send(json!({"op":"navigate","mode":"private","text":self.url.replace("/next","/private")}));
+                self.stage = Stage::Private;
+            }
+            Stage::Private
+                if private && test_page && !rows.is_empty() && address && v.previous[4] == 1 =>
+            {
+                w.toggle_fullscreen();
+                self.stage = Stage::PrivateEnter;
+            }
+            Stage::PrivateEnter if private && test_page && full && !rows.is_empty() && address => {
+                w.toggle_fullscreen();
+                self.stage = Stage::PrivateLeave;
+            }
+            Stage::PrivateLeave if private && !full => {
+                p.act(page("extensions"), cx);
+                self.stage = Stage::PrivateExtensions;
+            }
+            Stage::PrivateExtensions
+                if private && p.modal() && p.page == "extensions" && action.is_none() =>
+            {
+                p.act(page("tabs"), cx);
+                p.act(nav("address", ""), cx);
+                self.stage = Stage::Edit;
+            }
+            Stage::Edit if private && p.form.is_some() => {
+                p.key(&self.url.replace("/next", "/isolated"), 32, cx);
+                p.key("\r", 0, cx);
+                self.stage = Stage::Navigate;
+            }
+            Stage::Navigate
+                if private
+                    && caption.contains("Cove isolated check")
+                    && address
+                    && !rows.is_empty()
+                    && v.previous[4] == 1
+                    && !p.modal() =>
+            {
+                self.stage = Stage::Complete;
+            }
+            _ => {}
+        }
+    }
+}
 impl Panel {
     fn finish_probe(cx: &mut gpui::AsyncApp) {
         let items = crate::WINDOWS.with_borrow(|m| m.values().copied().collect::<Vec<_>>());
@@ -8,86 +143,50 @@ impl Panel {
     }
     fn check_windows(&self, output: std::path::PathBuf, url: String, cx: &mut Context<Self>) {
         use std::{fs, io::Write, time::Duration};
-        let primary = (self.id, self.win);
-        self.send(browser("window", self.here()));
+        let mut probe = DesktopCheck {
+            primary: (self.id, self.win),
+            second: 0,
+            stage: Stage::ExtensionPanel,
+            first_ok: false,
+            url,
+            summary: String::new(),
+        };
         cx.spawn(async move |_, cx| {
-            let mut second = 0;
-            let mut stage = 0;
             let mut last = String::new();
-            for _ in 0..150 {
-                cx.background_executor().timer(Duration::from_millis(350)).await;
-                let windows = crate::WINDOWS.with_borrow(|m| m.values().copied().collect::<Vec<_>>());
-                let mut diagnostic = String::new();
-                let mut first_ok = false;
-                for window in windows {
-                    let _ = window.update(cx, |p,w,cx| {
-                        let Some(v)=&p.desktop else {return};
-                        let rows=list(&p.browser["tabs"]);
-                        let private=v.private && p.win==0 && v.bound==0;
-                        let ready=v.attached && v.inset.is_some_and(|n|n>0) && !v.failed && v.status.is_none() && p.width>0;
-                        let full=w.is_fullscreen();
-                        let address=p.address().0;
-                        let page=name(&p.browser["caption"]).contains("Cove private check");
-                        diagnostic.push_str(&format!(" | {} ready {ready} bound {} private {private} full {full} rows {} menu {} ext {} pins {} address {} page {page} failed {}",
-                            p.id,p.win!=0,rows.len(),p.browser["menu"],p.browser["extensions"],
-                            list(&p.browser["actions"]).len(),!address.is_empty(),v.failed));
-                        if (p.id,p.win)==primary {
-                            first_ok=ready && name(&p.here()["url"])==url && !address.is_empty();
-                            return;
-                        }
-                        if !ready {return;}
-                        match stage {
-                            0 if p.win!=0 && p.win!=primary.1 && p.home() => {
-                                second=p.win;
-                                w.toggle_fullscreen();
-                                stage=1;
-                            }
-                            1 if p.win==second && full => {
-                                w.toggle_fullscreen();
-                                stage=2;
-                            }
-                            2 if p.win==second && !full => {
-                                p.send(json!({"op":"navigate","mode":"private","text":url.replace("/next","/private")}));
-                                stage=3;
-                            }
-                            3 if private && page && !rows.is_empty() && !address.is_empty() => {
-                                w.toggle_fullscreen();
-                                stage=4;
-                            }
-                            4 if private && page && full => {
-                                w.toggle_fullscreen();
-                                stage=5;
-                            }
-                            5 if private && !full => {
-                                p.act(nav("address",""),cx);
-                                stage=6;
-                            }
-                            6 if private && p.form.is_some() => {
-                                p.key(&url.replace("/next","/isolated"),32,cx);
-                                p.key("\r",0,cx);
-                                stage=7;
-                            }
-                            7 if private && name(&p.browser["caption"]).contains("Cove isolated check")
-                                && !address.is_empty() && !rows.is_empty() => {
-                                stage=8;
-                            }
-                            _=>{}
-                        }
-                    });
+            for _ in 0..140 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(350))
+                    .await;
+                let mut windows = crate::WINDOWS
+                    .with_borrow(|m| m.iter().map(|(id, w)| (*id, *w)).collect::<Vec<_>>());
+                windows.sort_by_key(|pair| pair.0);
+                probe.first_ok = false;
+                probe.summary.clear();
+                for (_, window) in windows {
+                    let _ = window.update(cx, |p, w, cx| probe.inspect(p, w, cx));
                 }
-                if last!=diagnostic {
-                    if let Ok(mut f)=fs::OpenOptions::new().create(true).append(true).open(output.with_extension("trace")){
-                        let _=writeln!(f,"Probe {stage}{diagnostic}");
+                let record = format!("Probe {:?}{}", probe.stage, probe.summary);
+                if last != record {
+                    if let Ok(mut f) = fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(output.with_extension("trace"))
+                    {
+                        let _ = writeln!(f, "{record}");
                     }
-                    last=diagnostic;
+                    last = record;
                 }
-                if stage==8 && first_ok {
-                    let _=fs::write(&output,"PASS");
+                if probe.stage == Stage::Complete && probe.first_ok {
+                    let _ = fs::write(&output, "PASS");
                     Self::finish_probe(cx);
                     return;
                 }
             }
-            let _=fs::write(output,format!("Window check timed out at stage {stage}"));
-        }).detach();
+            let _ = fs::write(
+                output,
+                format!("Window check timed out at stage {:?}", probe.stage),
+            );
+        })
+        .detach();
     }
 }

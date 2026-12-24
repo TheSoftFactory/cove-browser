@@ -167,6 +167,11 @@ async function command({event,value:m}){
     }
     if(event!=='browser'||typeof m?.op!=='string')return;
     if(m.op==='frameBound')return desktopFrames?.finish(m.win,m.key);
+    if(m.op==='closeWindow'&&desktopFrames&&Number.isSafeInteger(m.win)){
+        const target=await chrome.windows.get(m.win);
+        if(target.type==='normal'&&!target.incognito)await chrome.windows.remove(target.id);
+        return;
+    }
     const options=m.win>0?{windowId:m.win}:{};
     if(m.op==='new'||Object.hasOwn(pages,m.op)){
         if(m.op!=='new')options.url=pages[m.op];

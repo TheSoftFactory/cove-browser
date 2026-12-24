@@ -49,11 +49,15 @@ The data root is `%LOCALAPPDATA%` on Windows or `$XDG_DATA_HOME` on Linux (norma
 
 On Windows the launcher registers `HKCU\Software\Chromium\NativeMessagingHosts\org.cove.panel` for the Cove workspace extension. On removal, check the value points to this installation before removing this one registration. Back up profiles before removing any user data.
 
-## Preview scope
+## Window controls in development
 
-- GPUI owns the primary window, address field, sidebar, workspace and preferences. Chromium owns the live page, including text entry and site permissions. A process-bound Win32 or X11 helper fits the page to the GPUI document area. The workspace extension exchanges tab state and actions with Rust through native messaging.
-- Additional or incognito windows may show Chromium controls. Pinned extension actions, full screen, keyboard handling while the page has focus and multi-display behavior still need work. The macOS window and media results do not apply here.
-- Hosted smoke tests open a disposable browser, check the live title and URL, navigate to another local page through the GPUI address handler, and reopen the same profile. This is automated integration coverage. Provider logins, hardware keys, real streaming services, GPU performance and everyday desktop use need separate testing.
+The linked 0.4.0 downloads have the original single-window integration. The following changes apply to builds from this source tree.
+
+- Each managed browser window has its own GPUI sidebar, address editor and Extensions panel. Use **Full screen** in the lower bar or **F11** when GPUI has focus. Chromium still handles page content, site permission prompts, extension popovers and dialogs. System dialogs, tooltips and floating video surfaces do not get sidebars.
+- A Win32 or X11 helper checks the owner of each browser window, clips its native frame and reports the document boundary. An unknown initial boundary keeps the document hidden. This approach still depends on Chromium creating a native frame. Initial presentation on different window managers, display scales and external monitors needs visual testing.
+- The workspace extension pairs each regular window using a temporary local tab with a random title. Only the matching marker tab is removed. Private tabs stay out of the workspace extension. Their titles, address and available actions are read from the local browser frame. Manage private access to extensions from a regular window.
+- On Linux use X11 or XWayland with X-Resource 1.2, Shape, a session D-Bus, AT-SPI 2 and a working accessibility registry. Ubuntu packages include \`libxres1\`, \`libxext6\`, \`libatspi2.0-0t64\` and \`at-spi2-core\`. The Chromium sandbox requirements above still apply.
+- The hosted integration test uses a temporary profile, two regular windows and a private window. It exercises address changes, a pinned extension, fullscreen transitions, private URL isolation, closing windows and reopening the profile. This does not cover provider sign-ins, hardware keys, streaming services, GPU performance or every desktop environment.
 - The [component list](THIRD-PARTY.txt) includes build dependencies. The dependency check reports unmaintained paste, ttf-parser, zbus_names, zvariant and zvariant_derive. Review the audit output before each release.
 
 ## Build and test

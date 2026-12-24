@@ -167,6 +167,27 @@ struct Accessible {
         return result;
     }
 
+    bool address_focus() const {
+        if (!node) return false;
+        if (attribute(true)&STATE_SYSTEM_FOCUSED) return true;
+        // A combo box can expose focus on its embedded editor. Restrict
+        // queries to the address control, never the page or whole desktop.
+        VARIANT value{};
+        bool ok = false;
+        if (SUCCEEDED(node->get_accFocus(&value))) {
+            if (value.vt==VT_I4 && value.lVal==CHILDID_SELF) ok=true;
+            if (value.vt==VT_DISPATCH && value.pdispVal) {
+                Accessible field;
+                value.pdispVal->QueryInterface(IID_IAccessible,reinterpret_cast<void**>(&field.node));
+                if (field.node && (field.attribute(false)==ROLE_SYSTEM_TEXT ||
+                    field.attribute(false)==ROLE_SYSTEM_COMBOBOX) &&
+                    field.label().find("Address and search bar")==0) ok=true;
+            }
+        }
+        VariantClear(&value);
+        return ok;
+    }
+
     void invoke() const {
         if (node && !(attribute(true) & STATE_SYSTEM_UNAVAILABLE))
             node->accDoDefaultAction(child_id());
@@ -394,8 +415,7 @@ struct Viewport {
         Controls controls(child);
         private_mode |= controls.frame.private_mode;
         controls.frame.private_mode = private_mode;
-        const bool focused = controls.address.node &&
-                             (controls.address.attribute(true) & STATE_SYSTEM_FOCUSED);
+        const bool focused = controls.address.address_focus();
         if (focused && !location && visible && GetForegroundWindow() == parent) {
             focus(parent);
             controls.frame.location_focus = true;
@@ -464,6 +484,10 @@ struct Viewport {
         if (test_run()) fprintf(stderr, "frame visit foreground=%d\n",int(GetForegroundWindow()==parent));
         if (n <= 0 || GetForegroundWindow() != parent) return;
         focus(child);
+        // Activation is normally delivered to the top-level HWND only.
+        // Forward it strictly to the current foreground window's child.
+        if (!embedded() || GetForegroundWindow()!=parent) return;
+        SendMessageTimeoutW(child,WM_ACTIVATE,WA_ACTIVE,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,500,nullptr);
         if ((a.op == "visitNew" && !command(34014)) || !command(39001)) return;
         Controls controls(child);
         auto &field = controls.address;
@@ -471,37 +495,42 @@ struct Viewport {
         if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
         // MSAA focus delivery can follow the frame command. Focus only this
         // browser's address control, then confirm its state before editing.
-        if (!(field.attribute(true) & STATE_SYSTEM_FOCUSED))
+        if (!field.address_focus())
             field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
-        for (int i=0;i<30 && !(field.attribute(true)&STATE_SYSTEM_FOCUSED);++i) {
+        for (int i=0;i<30 && !field.address_focus();++i) {
             if (!embedded() || GetForegroundWindow()!=parent) return;
             Sleep(10);
             pump();
         }
-        if (test_run()) fprintf(stderr,"frame focused before edit=%d\n",int(!!(field.attribute(true)&STATE_SYSTEM_FOCUSED)));
+        if (test_run()) {
+            GUITHREADINFO gui{sizeof(GUITHREADINFO)};
+            GetGUIThreadInfo(GetWindowThreadProcessId(child,nullptr),&gui);
+            fprintf(stderr,"frame focus=%d child=%d parent=%d role=%ld state=%ld\n",int(field.address_focus()),int(gui.hwndFocus==child),int(gui.hwndFocus==parent),field.attribute(false),field.attribute(true));
+        }
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
         bool changed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length,
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
-        if (changed && !(field.attribute(true)&STATE_SYSTEM_FOCUSED)) {
+        if (changed && !field.address_focus()) {
             field.node->accSelect(SELFLAG_TAKEFOCUS,child_id());
-            for (int i=0;i<20 && !(field.attribute(true)&STATE_SYSTEM_FOCUSED);++i) {
+            for (int i=0;i<20 && !field.address_focus();++i) {
                 if (!embedded() || GetForegroundWindow()!=parent) return;
                 Sleep(10);
                 pump();
             }
         }
-        if (test_run()) fprintf(stderr,"frame edit=%d value=%d focus=%d\n", int(changed),int(field.label(true)==a.text),int(!!(field.attribute(true)&STATE_SYSTEM_FOCUSED)));
+        if (test_run()) fprintf(stderr,"frame edit=%d value=%d focus=%d\n", int(changed),int(field.label(true)==a.text),int(!!field.address_focus()));
         // Only submit to the exact focused omnibox that accepted the value.
         // No desktop input events or clipboard changes are needed.
         if (!changed || field.label(true) != a.text ||
-            !(field.attribute(true) & STATE_SYSTEM_FOCUSED) || !embedded() ||
+            !field.address_focus() || !embedded() ||
             GetForegroundWindow() != parent) return;
         LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC)) << 16;
         if (PostMessageW(child, WM_KEYDOWN, VK_RETURN, scan | 1) && embedded())
             PostMessageW(child, WM_KEYUP, VK_RETURN, scan | 0xc0000001);
+        if(test_run()) fprintf(stderr,"frame address submitted\n");
     }
 
     void perform(const Action &a) const {

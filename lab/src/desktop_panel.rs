@@ -87,6 +87,15 @@ impl Panel {
         }
     }
     fn request_window_close(&self) -> bool {
+        if self.win != 0
+            && self
+                .desktop
+                .as_ref()
+                .is_some_and(|v| v.attached && !v.failed && v.status.is_none())
+        {
+            self.send(command("closeWindow"));
+            return true;
+        }
         self.desktop.as_ref().is_some_and(|v| {
             v.attached && !v.failed && v.geometry.try_send(Change::CloseWindow).is_ok()
         })

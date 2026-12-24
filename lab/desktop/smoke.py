@@ -74,7 +74,15 @@ def check(exe, root, url, home=False):
             expected = {"/start", "/next"} if home else {"/start", "/next", "/private", "/isolated"}
             if hits != expected:
                 raise RuntimeError("Missing a page request")
-            if child.wait(20) != 0:
+            try:
+                exit_code = child.wait(20)
+            except subprocess.TimeoutExpired:
+                if sys.platform.startswith("linux"):
+                    subprocess.run(["ps","--ppid",str(child.pid),"-o","stat,comm,wchan:28,pcpu"],check=False)
+                for native in result.parent.glob("native-*.trace"):
+                    print(native.name, native.read_text(errors="replace")[-180:],flush=True)
+                raise
+            if exit_code != 0:
                 raise RuntimeError("GPUI failed to exit cleanly")
         finally:
             if child.poll() is None:
@@ -87,7 +95,7 @@ def check(exe, root, url, home=False):
         workspace = (result.parent / "CoveDesk" / "session.json").read_text()
         if "/private" in workspace or "/isolated" in workspace:
             raise RuntimeError("Private URL reached the workspace")
-        print("PASS distinct regular windows, private navigation, fullscreen and workspace isolation", flush=True)
+        print("PASS pinned extension, distinct regular windows, private navigation, fullscreen and workspace isolation", flush=True)
     print("PASS GPUI child viewport, live tab and address change", flush=True)
 
 

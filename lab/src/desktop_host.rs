@@ -28,6 +28,7 @@ const SOCKET: &str = "COVE_DESKTOP_CHANNEL";
 const TOKEN: &str = "COVE_DESKTOP_SESSION";
 
 enum Event {
+    Exited,
     Loading(String),
     Found {
         helper: PathBuf,
@@ -154,8 +155,17 @@ fn install_host(data: &Path, exe: &Path) -> Result<PathBuf> {
         !extension.to_string_lossy().contains(','),
         "Use a data location without commas"
     );
+    let mut manifest: Value = serde_json::from_str(include_str!("../sidebar/manifest.json"))?;
+    manifest["action"]["default_icon"] = json!("cove.png");
+    profile::atomic(
+        &extension.join("cove.png"),
+        include_bytes!("../art/cove.png"),
+    )?;
+    profile::atomic(
+        &extension.join("manifest.json"),
+        &serde_json::to_vec(&manifest)?,
+    )?;
     for (file, content) in [
-        ("manifest.json", include_str!("../sidebar/manifest.json")),
         ("tracking.json", include_str!("../sidebar/tracking.json")),
         ("gestures.js", include_str!("../sidebar/gestures.js")),
         (
@@ -314,8 +324,11 @@ impl Launch {
         if result.is_err() {
             let _ = chrome.kill();
         }
-        let _ = chrome.wait();
-        result
+        let exit = chrome.wait()?;
+        result?;
+        ensure!(exit.success(), "Chromium stopped ({exit})");
+        let _ = events.send_blocking(Event::Exited);
+        Ok(())
     }
 }
 
@@ -509,6 +522,10 @@ pub fn main() -> Result<()> {
                 let mut native = std::collections::HashMap::<u32, u64>::new();
                 while let Ok(event) = rx.recv().await {
                     match event {
+                        Event::Exited => {
+                            cx.update(|app| app.quit());
+                            break;
+                        }
                         Event::Message(m) => cx.update(|app| crate::deliver(m, app)),
                         Event::Found {
                             helper,
@@ -564,6 +581,9 @@ pub fn main() -> Result<()> {
                         }
                         Event::Surface(id, change) => {
                             let closing = matches!(change, Surface::Closed);
+                            if probe && (closing || matches!(change, Surface::Error(_))) {
+                                eprintln!("Native surface {id} closed={closing}");
+                            }
                             if matches!(change, Surface::Attached) {
                                 let tx = events.clone();
                                 cx.spawn(async move |cx| {
