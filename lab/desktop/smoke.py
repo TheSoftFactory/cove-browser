@@ -17,11 +17,11 @@ class Page(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path not in ("/start", "/next"):
+        if self.path not in ("/start", "/next", "/private", "/isolated"):
             self.send_error(404)
             return
         hits.add(self.path)
-        word = "first" if self.path == "/start" else "next"
+        word = "first" if self.path == "/start" else self.path[1:]
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -39,6 +39,11 @@ def check(exe, root, url, home=False):
     if home:
         env["COVE_TEST_HOME"] = "1"
     print("Testing Start Page" if home else "Testing launch URL", flush=True)
+    if not home:
+        profile = result.parent / "Default"
+        result.parent.mkdir(mode=0o700)
+        profile.mkdir(mode=0o700)
+        (profile / "Preferences").write_text('{"extensions":{"pinned_extensions":["opjciplnnhjcihlmfbhacgfiaelhilck"]}}')
     with subprocess.Popen([exe, url], env=env) as child:
         try:
             deadline = time.monotonic() + 160
@@ -53,16 +58,21 @@ def check(exe, root, url, home=False):
                         print("Profile", stage, flush=True)
                         status = stage
                         if "CoveDesk" in stage:
-                            deadline = min(deadline, time.monotonic() + 45)
+                            deadline = min(deadline, time.monotonic() + (45 if home else 80))
                 time.sleep(0.25)
+            for native in result.parent.glob("native-*.trace"):
+                print(native.name, native.read_text(errors="replace")[:5500],flush=True)
             if trace.exists():
                 for line in list(dict.fromkeys(trace.read_text().splitlines()))[-25:]:
                     print(line, flush=True)
             if not result.exists() or result.read_text() != "PASS":
                 if result.exists():
                     print(result.read_text()[:350])
+                if sys.platform.startswith("linux"):
+                    subprocess.run(["ps","--ppid",str(child.pid),"-o","stat,comm,wchan:28,pcpu"],check=False)
                 raise RuntimeError(f"Desktop probe failed, exit={child.poll()}, pages={sorted(hits)}")
-            if hits != {"/start", "/next"}:
+            expected = {"/start", "/next"} if home else {"/start", "/next", "/private", "/isolated"}
+            if hits != expected:
                 raise RuntimeError("Missing a page request")
             if child.wait(20) != 0:
                 raise RuntimeError("GPUI failed to exit cleanly")
@@ -73,6 +83,11 @@ def check(exe, root, url, home=False):
         if not (result.parent/"SingletonLock").is_symlink():
             break
         time.sleep(.2)
+    if not home:
+        workspace = (result.parent / "CoveDesk" / "session.json").read_text()
+        if "/private" in workspace or "/isolated" in workspace:
+            raise RuntimeError("Private URL reached the workspace")
+        print("PASS distinct regular windows, private navigation, fullscreen and workspace isolation", flush=True)
     print("PASS GPUI child viewport, live tab and address change", flush=True)
 
 

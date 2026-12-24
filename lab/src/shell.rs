@@ -32,7 +32,9 @@ impl Panel {
         self.win != 0 && self.here()["home"] == true
     }
     fn modal(&self) -> bool {
-        self.form.is_some() || (self.win != 0 && (self.page != "tabs" || self.confirm.is_some()))
+        self.form.is_some()
+            || (self.win != 0 && (self.page != "tabs" || self.confirm.is_some()))
+            || (!cfg!(target_os = "macos") && self.page == "extensions")
     }
     fn link(&self, t: &Value) -> &Value {
         self.live()
@@ -780,7 +782,10 @@ impl Ui<'_, '_> {
                     .shadow_xl()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!compact, |s| {
-                        s.mt(px(20.)).w(px(864.)).h(px(606.)).child(nav)
+                        s.mt(px(20.))
+                            .w(px(864.))
+                            .h(px(606.))
+                            .when(!p.window_only(), |pane| pane.child(nav))
                     })
                     .when(compact, |s| s.w(px(576.)).max_h(relative(0.87)))
                     .child(body),
@@ -821,7 +826,10 @@ impl Render for Panel {
         .text_color(rgb(INK))
         .text_size(px(13.5))
         .when(self.width > 0, |s| s.child(ui.sidebar(self)))
-        .when(mode > 0 && self.win != 0, |s| s.child(ui.start(self)))
+        .when(
+            (mode == 2 || (mode == 1 && cfg!(target_os = "macos"))) && self.win != 0,
+            |s| s.child(ui.start(self)),
+        )
         .when(mode > 0 && self.win == 0, |s| {
             s.child(
                 div()
@@ -833,7 +841,10 @@ impl Render for Panel {
                     .rounded(px(16.)),
             )
         })
-        .when(mode == 0, |s| s.child(ui.toolbar(self)))
+        .when(
+            mode == 0 || (mode == 1 && !cfg!(target_os = "macos")),
+            |s| s.child(ui.toolbar(self)),
+        )
         .when(!self.notice.is_empty() && mode != 2, |s| {
             s.child(
                 div()

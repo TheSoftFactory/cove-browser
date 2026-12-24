@@ -1,6 +1,7 @@
 // GPUI owns this window. A single process-bound browser child covers just
 // the document rectangle. Hide it when a native dialog or Start Page is up.
 use crate::desktop_host::{Change, Surface, View};
+include!("desktop_probe.rs");
 impl Panel {
     pub(crate) fn desktop(
         window: &mut Window,
@@ -60,6 +61,7 @@ impl Panel {
                 geometry,
                 previous: [0; 5],
                 attached: false,
+                timeout: false,
                 status: Some("Checking Chromium…".into()),
                 failed: false,
                 check,
@@ -76,7 +78,16 @@ impl Panel {
         }
     }
     fn launch_status(&self) -> Option<String> {
-        self.desktop.as_ref()?.status.clone()
+        let view = self.desktop.as_ref()?;
+        if !view.failed && view.timeout && view.inset.is_none() {
+            let help = if cfg!(target_os = "linux") {
+                "Check X11, the session bus and AT-SPI, then reopen the window."
+            } else {
+                "Check Windows accessibility and reopen the window."
+            };
+            return Some(format!("Waiting for the page boundary. {help}"));
+        }
+        view.status.clone()
     }
     pub(crate) fn desktop_loading(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(v) = &mut self.desktop
@@ -96,6 +107,7 @@ impl Panel {
         let Some(v) = &mut self.desktop else { return };
         match event {
             Surface::Closed => window.remove_window(),
+            Surface::MeasureTimeout => v.timeout = true,
             Surface::Local => {
                 if v.bound == 0 && !v.failed {
                     v.local = true;
@@ -179,7 +191,7 @@ impl Panel {
                     self.browser["extensions"],
                     list(&self.browser["actions"]).len(),
                     name(&self.browser["caption"]).contains("Cove-"),
-                    list(&self.data["tabs"]).len(),
+                    list(&self.data["live"]).len(),
                     view.local,
                     view.private
                 );
@@ -204,6 +216,7 @@ impl Panel {
         let step = view.step;
         let url = name(&self.here()["url"]);
         let title = name(&self.here()["title"]);
+        let extended = from_home.is_none();
         let target = match (from_home, step) {
             (Some(start), 0) if self.home() => Some((start, 3)),
             (None, 0) | (Some(_), 3) if title == "Cove first check" && url.ends_with("/start") => {
@@ -227,7 +240,12 @@ impl Panel {
             && url.ends_with("/next")
             && self.count() > 0
         {
+            let url = url.to_owned();
             self.desktop.as_mut().unwrap().step = 2;
+            if extended {
+                self.check_windows(output, url, cx);
+                return;
+            }
             cx.spawn(async move |_, cx| {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(550))

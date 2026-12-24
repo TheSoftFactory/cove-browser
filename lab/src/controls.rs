@@ -261,6 +261,10 @@ impl Panel {
             return false;
         }
         if self.window_only() && self.form.is_none() {
+            if k == "\u{1b}" && self.page == "extensions" {
+                self.act(page("tabs"), cx);
+                return true;
+            }
             if mods == 1 && matches!(k, "l" | "t") {
                 self.act(
                     if k == "l" {
@@ -953,6 +957,10 @@ impl Ui<'_, '_> {
                 }
                 if p.browser["extensions"] == true {
                     v.push(self.item("All extensions and pin settings", native("extensions")));
+                }
+                if p.window_only() {
+                    v.push(self.note("Only extensions available in this window appear here. Manage extensions and private access from a regular window."));
+                    return v;
                 }
                 v.push(self.title("EXTENSION LIBRARY"));
                 v.push(self.item("Manage extensions", browser("extensions", here)));

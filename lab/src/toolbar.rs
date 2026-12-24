@@ -51,11 +51,34 @@ impl Panel {
             return Default::default();
         }
         let raw = name(&self.browser["url"]);
-        if raw.is_empty() && self.win != 0 {
-            #[cfg(not(target_os="macos"))]
-            if let Some(origin)=self.here()["origin"].as_str(){
-                return (origin.into(),String::new());
+        #[cfg(not(target_os = "macos"))]
+        {
+            // A regular tab has an authenticated, unelided address. Chromium
+            // may elide the scheme or expose text being typed in the omnibox.
+            if self.win != 0 {
+                if let Some(origin) = self.here()["origin"].as_str() {
+                    return (display_address(origin).0, String::new());
+                }
+                if let Some(url) = self.here()["url"].as_str().filter(|s| !s.is_empty()) {
+                    return display_address(url);
+                }
             }
+            if !raw.is_empty()
+                && !raw.contains("://")
+                && !raw.contains(char::is_whitespace)
+                && let Ok(parsed) = url::Url::parse(&format!("https://{raw}"))
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && parsed
+                    .host_str()
+                    .is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))
+            {
+                // Preserve a missing scheme. Never assert HTTPS for local tabs.
+                let host = parsed.origin().ascii_serialization();
+                return (host.trim_start_matches("https://").into(), String::new());
+            }
+        }
+        if raw.is_empty() && self.win != 0 {
             return display_address(name(&self.here()["url"]));
         }
         display_address(raw)
@@ -326,9 +349,9 @@ impl Ui<'_, '_> {
                     .child(p.action_icon(title)),
             );
         }
-        if p.browser["extensions"] == true || !local {
+        if !cfg!(target_os = "macos") || p.browser["extensions"] == true || !local {
             bar = bar.child(
-                self.control(if local {
+                self.control(if local && cfg!(target_os = "macos") {
                     native("extensions")
                 } else {
                     page("extensions")
@@ -351,8 +374,9 @@ impl Ui<'_, '_> {
             .flex()
             .flex_col()
             .child(bar)
-            .child(div().flex_1())
-            .when(p.footer > 25, |s| s.child(self.page_tools(p)))
+            .when(p.home(), |s| s.child(self.start(p)))
+            .when(!p.home(), |s| s.child(div().flex_1()))
+            .when(!p.home() && p.footer > 25, |s| s.child(self.page_tools(p)))
             .into_any_element()
     }
 }

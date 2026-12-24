@@ -176,10 +176,10 @@ struct Accessible {
 // view (CLIENT), document, menu, flyout, dialog, or autocomplete list.
 struct Controls {
     Frame frame;
-    Accessible address, site, extensions;
+    Accessible address, site, extensions, bar;
     std::vector<Accessible> actions, tabs;
     int frame_budget = 220, tab_budget = 1200;
-    bool saw_tabs = false;
+    bool saw_tabs = false, trace = false;
 
     void scan(const Accessible &item, int depth, bool toolbar, bool tab_list) {
         LONG count = 0;
@@ -194,6 +194,7 @@ struct Controls {
             dispatch->Release();
             if (!next.node) continue;
             LONG role = next.attribute(false);
+            if(trace) fprintf(stderr, "frame role=%ld depth=%d parent=%d index=%ld\n", role,depth,toolbar,i);
             if (tab_list && role == ROLE_SYSTEM_PAGETAB && tabs.size() < 1000) {
                 tabs.push_back(next);
                 frame.tabs.emplace_back(next.label(), (next.attribute(true) & STATE_SYSTEM_SELECTED) != 0);
@@ -202,6 +203,7 @@ struct Controls {
                 scan(next, depth + 1, false, true);
             } else if (role == ROLE_SYSTEM_TOOLBAR && !tab_list && !address.node) {
                 scan(next, depth + 1, true, false);
+                if (address.node) bar=next;
             } else if (role == ROLE_SYSTEM_GROUPING || role == ROLE_SYSTEM_PANE ||
                        role == ROLE_SYSTEM_APPLICATION) {
                 scan(next, depth + 1, toolbar, tab_list);
@@ -233,10 +235,20 @@ struct Controls {
         wchar_t title[2048]{};
         int size = GetWindowTextW(window, title, 2048);
         frame.caption = utf8(title, size);
+        static int passes = 0;
+        trace = test_run() && ++passes == 5;
         Accessible root;
         if (SUCCEEDED(AccessibleObjectFromWindow(window, OBJID_CLIENT, IID_IAccessible,
                                                 reinterpret_cast<void **>(&root.node))) && root.node)
             scan(root, 0, false, false);
+        // The renderer HWND may be hidden or replaced while switching pages.
+        // Measure the bottom of the actual address toolbar as a second bound.
+        RECT rect{};
+        LONG x=0,y=0,width=0,height=0;
+        if (bar.node && GetWindowRect(window,&rect) &&
+            SUCCEEDED(bar.node->accLocation(&x,&y,&width,&height,child_id())) &&
+            width>0 && height>0 && y>=rect.top && y+height<(rect.bottom+rect.top)/2)
+            frame.inset=y+height-rect.top;
         frame.site = site.node != nullptr;
         frame.extensions = extensions.node != nullptr;
         frame.menu = address.node != nullptr;
@@ -251,6 +263,7 @@ struct Viewport {
     HWND parent = nullptr, child = nullptr, clip = nullptr;
     DWORD shell = 0, browser = 0;
     HANDLE process = nullptr;
+    int toolbar_top=-1;
     bool initialized = false, visible = false, private_mode = false, location = false;
     HWINEVENTHOOK changes = nullptr;
 
@@ -390,7 +403,10 @@ struct Viewport {
             controls.frame.location_focus = true;
         }
         location = focused;
-        controls.frame.inset = document_top();
+        if (controls.frame.inset>0) toolbar_top=controls.frame.inset;
+        int top=document_top();
+        controls.frame.inset=std::max(top,toolbar_top);
+        if (test_run()) fprintf(stderr,"frame renderer=%d toolbar=%d\n",top,toolbar_top);
         return std::move(controls.frame);
     }
 
@@ -405,7 +421,7 @@ struct Viewport {
 
     bool layout(const Bounds &b, bool first) {
         if (!embedded()) return false;
-        int top = document_top();
+        int top = std::max(document_top(),toolbar_top);
         if (!b.visible && visible) focus(parent);
         // A zero-area region conceals the browser while leaving it mapped for
         // address, title and geometry updates even when GPUI has a panel open.
@@ -421,10 +437,10 @@ struct Viewport {
             if (!embedded()) return false;
             if (!matches(clip, parent, b.x, b.y, b.width, b.height) ||
                 !matches(child, clip, 0, -offset, b.width, b.height + offset) ||
-                document_top() != top) return true;
+                std::max(document_top(),toolbar_top) != top) return true;
         }
         RECT desired{}, current{};
-        bool show = b.visible && top >= 0;
+        bool show = b.visible && top > 0;
         if (show) desired = {0, 0, b.width, b.height};
         if (GetWindowRgnBox(clip, &current) == ERROR || !EqualRect(&current, &desired)) {
             if (!crop(clip, desired)) return false;
@@ -448,11 +464,13 @@ struct Viewport {
             a.text.size() > 32768 || a.text.find_first_of("\r\n\0", 0, 3) != std::string::npos) return;
         const int length = static_cast<int>(a.text.size());
         int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a.text.data(), length, nullptr, 0);
+        if (test_run()) fprintf(stderr, "frame visit foreground=%d\n",int(GetForegroundWindow()==parent));
         if (n <= 0 || GetForegroundWindow() != parent) return;
         focus(child);
         if ((a.op == "visitNew" && !command(34014)) || !command(39001)) return;
         Controls controls(child);
         auto &field = controls.address;
+        if (test_run()) fprintf(stderr,"frame address available=%d\n",int(!!field.node));
         if (!field.node || !embedded() || (field.attribute(true) & STATE_SYSTEM_READONLY)) return;
         BSTR value = SysAllocStringLen(nullptr, n);
         if (!value) return;
@@ -460,6 +478,7 @@ struct Viewport {
                                            value, n) == n &&
                        SUCCEEDED(field.node->put_accValue(child_id(), value));
         SysFreeString(value);
+        if (test_run()) fprintf(stderr,"frame edit=%d value=%d focus=%d\n", int(changed),int(field.label(true)==a.text),int(!!(field.attribute(true)&STATE_SYSTEM_FOCUSED)));
         // Only submit to the exact focused omnibox that accepted the value.
         // No desktop input events or clipboard changes are needed.
         if (!changed || field.label(true) != a.text ||

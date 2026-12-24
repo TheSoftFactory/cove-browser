@@ -469,8 +469,10 @@ struct Viewport : XConnection {
     }
 
     bool bind(const XWindowAttributes &attr, bool diagnose) {
+        if (diagnose) fprintf(stderr,"frame binding\n");
         if (frame) return !state(frame, ATSPI_STATE_DEFUNCT);
         auto desktop = retain_result(atspi_get_desktop(0));
+        if (diagnose) fprintf(stderr,"frame desktop=%d\n",int(bool(desktop)));
         if (!desktop) return false;
         int candidates = 0;
         Accessible match;
@@ -478,9 +480,10 @@ struct Viewport : XConnection {
                               atspi_accessible_get_child_count(desktop.get(), nullptr),
                               attr.width, attr.height);
         children(desktop, 512, [&](const Accessible &app, AtspiRole) {
+            if (diagnose) fprintf(stderr,"frame checking app\n");
             if (atspi_accessible_get_process_id(app.get(), nullptr) != static_cast<unsigned>(browser))
                 return;
-            atspi_accessible_set_cache_mask(app.get(), ATSPI_CACHE_NONE);
+            if (diagnose) fprintf(stderr,"frame checking windows\n");
             children(app, 256, [&](const Accessible &item, AtspiRole role) {
                 auto r = rectangle(item);
                 if (diagnose)
@@ -520,7 +523,7 @@ struct Viewport : XConnection {
         result.inset = inset;
         // Disposable smoke profiles can report one numerical snapshot if
         // measurement stalls. Labels, addresses and page contents stay private.
-        if (inset < 0 && (++missing == 2 || missing == 10)) {
+        if (inset < 0 && (++missing <= 2 || missing == 10)) {
             const char *root_path = g_getenv("COVE_LAB_ROOT");
             bar.diagnose = root_path && *root_path &&
                            g_strcmp0(g_getenv("COVE_TEST_DESKTOP"), "1") == 0;
@@ -528,6 +531,7 @@ struct Viewport : XConnection {
         }
         if (!accessibility) return result;
         for (int i = 0; i < 16 && g_main_context_iteration(nullptr, FALSE); ++i) {}
+        if (bar.diagnose) fprintf(stderr,"frame events done\n");
         XWindowAttributes attr{};
         if (!XGetWindowAttributes(display, child, &attr) || !bind(attr, bar.diagnose)) return result;
         bar.frame = rectangle(frame);

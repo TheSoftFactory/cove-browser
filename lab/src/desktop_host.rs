@@ -44,6 +44,7 @@ pub(crate) enum Surface {
     Closed,
     Error(String),
     Local,
+    MeasureTimeout,
 }
 pub(crate) enum Change {
     Layout([i32; 5]),
@@ -54,6 +55,7 @@ pub(crate) struct View {
     pub geometry: Sender<Change>,
     pub previous: [i32; 5],
     pub attached: bool,
+    pub timeout: bool,
     pub status: Option<String>,
     pub failed: bool,
     pub check: Option<(PathBuf, Option<String>)>,
@@ -332,10 +334,15 @@ struct Embed {
     helper: PathBuf,
     events: Sender<Event>,
     changes: Receiver<Change>,
+    trace: Option<PathBuf>,
 }
 impl Embed {
     fn run(self) -> Result<()> {
-        let mut viewport = process(&self.helper)
+        let mut command = process(&self.helper);
+        if let Some(trace) = &self.trace {
+            command.stderr(fs::File::create(trace)?);
+        }
+        let mut viewport = command
             .arg(self.parent.to_string())
             .arg(self.browser.to_string())
             .arg(self.child.to_string())
@@ -521,6 +528,17 @@ pub fn main() -> Result<()> {
                                 continue;
                             };
                             native.insert(id, child);
+                            let deadline = events.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor()
+                                    .timer(Duration::from_secs(15))
+                                    .await;
+                                let _ = deadline
+                                    .send(Event::Surface(id, Surface::MeasureTimeout))
+                                    .await;
+                            })
+                            .detach();
+                            let trace = probe.then(|| root.join(format!("native-{id}.trace")));
                             let tx = events.clone();
                             thread::spawn(move || {
                                 let embed = Embed {
@@ -531,6 +549,7 @@ pub fn main() -> Result<()> {
                                     helper,
                                     events: tx.clone(),
                                     changes,
+                                    trace,
                                 };
                                 let status = match embed.run() {
                                     Ok(()) => Surface::Closed,
