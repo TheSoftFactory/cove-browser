@@ -80,8 +80,8 @@ def check(exe, root, url, home=False):
                 if sys.platform.startswith("linux"):
                     subprocess.run(["ps","--ppid",str(child.pid),"-o","stat,comm,wchan:28,pcpu"],check=False)
                 raise
-            if exit_code != 0:
-                raise RuntimeError("GPUI failed to exit cleanly")
+            if exit_code != 0 or result.read_text() != "PASS":
+                raise RuntimeError(f"GPUI failed to exit cleanly, exit={exit_code}, {result.read_text()[:170]}")
         finally:
             if child.poll() is None:
                 child.kill()
@@ -108,7 +108,6 @@ if __name__ == "__main__":
             check(*test)
             time.sleep(3)
             check(*test, home=True)
-            if sys.platform.startswith("linux"):
-                time.sleep(3)
-                check(*test, home=True)
+            time.sleep(3)
+            check(*test, home=True)
         server.shutdown()

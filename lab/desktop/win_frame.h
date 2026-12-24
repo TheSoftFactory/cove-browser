@@ -320,6 +320,20 @@ struct Viewport {
     }
 
     bool exists() const {return child && owner(child)==browser;}
+
+    bool closing() const {
+        // WM_DESTROY may remove the parent chain before WM_NCDESTROY
+        // invalidates the HWND. Keep the clip closed while the owner
+        // finishes dispatching the destroy messages, without showing or
+        // resizing the window a second time during teardown.
+        if (clip && owner(clip)==GetCurrentProcessId()) crop(clip, {});
+        for (int i=0;i<40;++i) {
+            if (!alive() || !exists()) return true;
+            if (WaitForSingleObject(process,15)!=WAIT_TIMEOUT) return true;
+            pump();
+        }
+        return !alive() || !exists();
+    }
     bool embedded() const {
         return child && clip && alive() && GetParent(clip) == parent &&
                GetAncestor(child,GA_PARENT)==clip && GetAncestor(clip,GA_PARENT)==parent;
