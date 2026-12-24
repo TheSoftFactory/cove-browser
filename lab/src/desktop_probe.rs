@@ -86,8 +86,7 @@ impl DesktopCheck {
             " | {} ready {ready} bound {} private {private} full {full} rows {} ext {} pins {} icon {icon} address {address} test {test_page} failed {}",
             p.id,p.win!=0,rows.len(),p.browser["extensions"],actions.len(),v.failed));
         self.summary.push_str(&format!(
-            " [{} {:?} local={} status={} visible={}]",
-            name(&p.browser["signal"]),
+            " [inset={:?} local={} status={} visible={}]",
             v.inset,
             v.local,
             v.status.is_some(),

@@ -43,7 +43,6 @@ struct Frame {
     std::vector<std::string> actions;
     std::vector<std::pair<std::string,bool>> tabs;
     int inset=-1;
-    std::string signal;
 };
 struct Action { std::string op, text; unsigned index=0; };
 
@@ -125,7 +124,7 @@ std::string describe(const Frame &f) {
         out += "{\"title\":" + quoted(f.tabs[i].first,1024);
         out += f.tabs[i].second ? ",\"active\":true}" : ",\"active\":false}";
     }
-    return out + "],\"signal\":" + quoted(f.signal,256) + "}";
+    return out + "]}";
 }
 #ifdef _WIN32
 #include "win_frame.h"

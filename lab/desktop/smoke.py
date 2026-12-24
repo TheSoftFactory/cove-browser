@@ -51,20 +51,16 @@ def check(exe, root, url, home=False):
     with subprocess.Popen([exe, url], env=env) as child:
         try:
             deadline = time.monotonic() + 160
-            status = None
+            opened = False
             while child.poll() is None and time.monotonic() < deadline:
                 if result.exists() and result.stat().st_size:
                     break
                 paint = result.with_suffix(".paint")
                 if not home and paint.exists():
                     sample(paint, passed)
-                folder = result.parent
-                if folder.is_dir():
-                    stage = sorted(item.name for item in folder.iterdir() if not item.name.startswith("."))
-                    if stage != status:
-                        status = stage
-                        if "CoveDesk" in stage:
-                            deadline = min(deadline, time.monotonic() + (45 if home else 80))
+                if not opened and (result.parent / "CoveDesk").is_dir():
+                    opened = True
+                    deadline = min(deadline, time.monotonic() + (45 if home else 80))
                 time.sleep(0.25)
             if trace.exists():
                 for line in list(dict.fromkeys(trace.read_text().splitlines()))[-25:]:

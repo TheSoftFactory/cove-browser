@@ -532,13 +532,6 @@ struct Viewport : XConnection {
             if (top<1 && field.height>0 && field.y>=bar.frame.y)
                 top=field.y+field.height-bar.frame.y;
         }
-        if (getenv("COVE_TEST_DESKTOP")) {
-            char text[160];
-            snprintf(text,sizeof(text),"doc=%d bar=%d field=%d+%d frame=%d,%d xid=%d,%d edge=%d",
-                bar.document,bar.toolbar,field.y-bar.frame.y,field.height,
-                bar.frame.width,bar.frame.height,attr.width,attr.height,int(bar.edge_document));
-            result.signal=text;
-        }
         // A borderless popup has an actual document at y=0. Require a
         // measured full-size document and hidden toolbar, never infer this
         // from missing accessibility information.
